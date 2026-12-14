@@ -1,0 +1,16 @@
+{
+  "case_id": "EXAMPLE-ENZ-01",
+  "title": "示例案例（非正式案例）：缓冲液 pH 对酶 E 比活力的影响",
+  "task_file": "/input/task.md",
+  "input_files": [
+    {"path": "/input/task.md"},
+    {"path": "/input/limits.json"}
+  ],
+  "output_contract": {
+    "plan": {"type": "path", "required": true, "value": "plan.md"},
+    "result": {"type": "path", "required": true, "value": "result.json"}
+  },
+  "output_root": "/app/output",
+  "case_schema": "organizer-local-v1",
+  "_note": "ILLUSTRATIVE EXAMPLE / 示意输入，非平台正式案例。字段形状取自 challenge.json 公布的 interface-example（organizer-local-v1）。"
+}

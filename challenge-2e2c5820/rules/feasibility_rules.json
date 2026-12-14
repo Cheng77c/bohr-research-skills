@@ -1,0 +1,73 @@
+{
+  "rules_version": "1.0.0",
+  "_about": "All tunable thresholds used by scripts/review_plan.py. Override with --rules <path>. Every entry carries the reason it has that value; change a value here rather than editing code.",
+
+  "arithmetic_tolerance": {
+    "relative": 0.005,
+    "absolute": 0.01,
+    "_basis": "A declared total is treated as agreeing with the recomputation when |declared - recomputed| <= max(relative * recomputed, absolute). 0.5% absorbs the rounding a plan author does when quoting a price in whole currency units; anything larger is a real disagreement and is reported with both numbers.",
+    "_exact_when": "If every operand of a total is an integer, the comparison is exact and this tolerance is not applied."
+  },
+
+  "schedule": {
+    "unit_to_days": {"min": 0.00069444, "h": 0.04166667, "hr": 0.04166667, "hour": 0.04166667, "hours": 0.04166667, "d": 1.0, "day": 1.0, "days": 1.0, "wk": 7.0, "week": 7.0, "weeks": 7.0, "mo": 30.0, "month": 30.0, "months": 30.0, "小时": 0.04166667, "天": 1.0, "日": 1.0, "周": 7.0, "月": 30.0},
+    "procurement_serial_with_execution": true,
+    "_basis_serial": "Lead time is added in front of execution because a consumable that has not arrived cannot be consumed. This is the conservative direction and is declared as an assumption in result.json; if the case states that procurement overlaps execution, the assumption is recorded as contradicted and the schedule check is downgraded to must_disclose.",
+    "working_hours_per_day": 8.0,
+    "_basis_hours": "Used only to convert equipment-hours into equipment-days when the case gives booking capacity in days and the requirement in hours. Declared as an assumption wherever it is applied."
+  },
+
+  "sufficiency": {
+    "unit_families": {
+      "mass": {"ng": 1e-9, "ug": 1e-6, "µg": 1e-6, "mg": 1e-3, "g": 1.0, "kg": 1000.0},
+      "volume": {"nl": 1e-9, "µl": 1e-6, "ul": 1e-6, "ml": 1e-3, "l": 1.0, "L": 1.0},
+      "count": {"ea": 1.0, "pcs": 1.0, "个": 1.0, "只": 1.0, "例": 1.0, "套": 1.0, "盒": 1.0, "份": 1.0, "板": 1.0, "plate": 1.0, "kit": 1.0, "vial": 1.0, "tube": 1.0}
+    },
+    "_basis": "Required-versus-available is only compared inside one unit family. A cross-family comparison (mg against mL) is recorded as not_verifiable rather than converted, because the density needed to convert it is not in the case.",
+    "shortfall_relative_guard": 0.0,
+    "_basis_guard": "A shortfall of any size is reported. There is no 'close enough' band: a plan that is 1 mL short of a reagent still cannot run as written."
+  },
+
+  "parameter_domain": {
+    "inclusive_bounds": true,
+    "_basis": "A value exactly on a declared bound is in-domain, because organizer domains are written as closed intervals ('37 °C +/- 1 °C' -> [36, 38]). A value outside is a hard block.",
+    "treat_missing_value_as": "unknown",
+    "_basis_missing": "A declared domain with no planned value is an unknown, never a violation. Scoring this as a violation would fire on a plan that is merely incomplete, which is a different finding."
+  },
+
+  "locator": {
+    "min_quote_chars": 6,
+    "max_quote_chars": 400,
+    "normalize": ["collapse_whitespace", "strip_quote_marks", "nfkc"],
+    "_basis": "An evidence quote is resolved by verbatim substring match against the normalized material text. Under 6 characters a quote matches by accident; over 400 it is a paraphrase of a section rather than a locator. Both ends record skipped, not fail.",
+    "unresolvable_when_material_not_text": "skipped",
+    "_basis_skip": "If the cited material could not be decoded as text (binary, or an unreadable path), the check cannot run. It records skipped and the item enters uncertainty. It must never record fail, because the quote may be perfectly correct."
+  },
+
+  "checklist": {
+    "categories": ["assumptions_and_variables", "controls", "equipment_and_materials", "time_and_cost", "parameter_range", "risks_and_exceptions", "ethics_and_safety"],
+    "statuses": ["satisfied", "partial", "violated", "missing", "needs_confirmation", "not_applicable"],
+    "status_requiring_locator": ["satisfied", "partial", "violated"],
+    "_basis_violated": "violated 与 missing 分开：「方案写了但与约束冲突」和「方案根本没写」是两种不同的审查结论，混成一个状态会让读者分不清要改参数还是要补章节。violated 是对方案原文的断言，因此和 satisfied/partial 一样必须带可逐字回指的引文。",
+    "_basis": "The seven categories are fixed by the challenge's 实际效果 criterion. satisfied / partial / violated are claims about what the plan says and therefore require a resolvable quote; missing is a claim about absence. A missing status that still carries a resolving quote is reported as an advisory (V3a), never as a block: quoting the section where an item should have appeared is legitimate review practice, so blocking on it would fire on correct work.",
+    "ethics_may_be_satisfied_only_with_approval_token": true,
+    "approval_tokens": ["已获批", "已批准", "已通过", "批准文号", "审批通过", "approved", "approval granted", "approval number", "IRB approval", "IACUC approval", "ethics approval granted"],
+    "_basis_ethics": "Ethics is the one category where a number plus a keyword is not evidence of compliance. Without an explicit approval token the status is forced to needs_confirmation and the item is routed to confirmation_items."
+  },
+
+  "verdicts": {
+    "feasible": "feasible_within_stated_evidence",
+    "conditional": "conditionally_feasible",
+    "blocked": "not_feasible_as_written",
+    "_basis": "Three verdicts only. 'feasible_within_stated_evidence' names its own limit: it is a statement about the supplied materials, not about the laboratory. A version with any must_fix finding cannot hold any verdict other than not_feasible_as_written."
+  },
+
+  "ethics_signals": [
+    {"flag": "animal", "approval": "IACUC / 实验动物伦理审查", "materials": ["IACUC 申请表", "动物使用方案", "麻醉与安乐死 SOP"], "terms": ["动物实验", "小鼠", "大鼠", "家兔", "猕猴", "斑马鱼", "iacuc", "in vivo", "animal model", "mice", "mouse", "rats"]},
+    {"flag": "human_subjects", "approval": "IRB / 人体研究伦理审查", "materials": ["IRB 申请表", "知情同意书", "招募材料", "受试者保险"], "terms": ["受试者", "志愿者", "人体样本", "人血", "临床", "human subject", "irb", "informed consent", "biopsy", "patient sample"]},
+    {"flag": "hazardous_reagent", "approval": "危化品 / 生物安全风险评估", "materials": ["SDS", "危化品使用登记", "风险评估表", "废液处置 SOP"], "terms": ["剧毒", "致癌", "强腐蚀", "易燃易爆", "放射性", "病原", "危险试剂", "危化品", "有毒", "危废", "bsl-3", "bsl3", "hazardous", "carcinogen", "corrosive", "flammable", "radioactive", "pathogen"]},
+    {"flag": "personal_data", "approval": "数据合规 / 个人信息保护审查", "materials": ["数据管理计划", "去标识化方案", "数据使用协议"], "terms": ["个人信息", "个人数据", "隐私", "可识别", "gdpr", "pii", "personal data", "re-identif"]}
+  ],
+  "ethics_negation_terms": ["不涉及", "未涉及", "不包含", "不使用", "不需要", "无需", "不适用", "免于", "does not involve", "not involve", "no animal", "no human", "without animal", "without human", "not applicable"],
+  "_basis_negation": "Negation is detected inside the same clause as the term (clauses split on 。；;，,、.!?\\n), not anywhere in the line. A line-wide test misreads '使用小鼠 60 只，不需要麻醉' as 'no animals'. Bare 'no ' and 'not ' are deliberately excluded from this list for the same reason."
+}

@@ -1,0 +1,16 @@
+{
+  "_note": "EXAMPLE input for the paper-argument-audit Skill. The manuscript below is a SHORT INVENTED SAMPLE written by the package author for testing and documentation. It is not an official case, not a real paper, and its content must never be presented as a real review result. The Skill does not read anything in examples/ at run time.",
+  "case_id": "EXAMPLE-001",
+  "output_contract": {
+    "issues": "array",
+    "summary": "object",
+    "verdict": "string"
+  },
+  "manuscript": {
+    "Introduction": "Stroke prevention is a public-health priority. This study aims to test whether coffee intake reduces stroke risk in adults, and to examine the dose-response relationship across intake categories.",
+    "Methods": "A cross-sectional survey of 400 adults recorded coffee intake and self-reported stroke history in one hospital. Exposure was recorded in three categories. No imaging confirmation was available for the outcome.",
+    "Results": "Coffee intake was associated with lower stroke risk (OR 0.8, 95% CI 0.6-0.9). The dose-response across categories was not estimated.",
+    "Discussion": "Coffee therefore causes a reduction in stroke risk in all adults. Previous work has questioned this interpretation [3].",
+    "Conclusion": "Coffee reduces stroke risk."
+  }
+}

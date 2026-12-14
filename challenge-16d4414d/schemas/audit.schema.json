@@ -1,0 +1,193 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "paper-argument-audit/audit.schema.json",
+  "title": "audit.json - the model-authored argument audit",
+  "description": "The structure check_audit.py verifies. The schema covers shape and closed vocabularies; the semantic invariants that matter most (a quote must be a verbatim substring of the located paragraph, a severity must follow from its basis flags, a recommendation must be executable, a carve-out marker must carry a guard, truncation must downgrade the status) cannot be expressed in JSON Schema and are enforced by check_audit.py codes E2, E3, E6, E7, E8 and E10. Passing this schema is necessary and not sufficient.",
+  "type": "object",
+  "required": ["case_id", "status", "coverage", "claims", "findings",
+               "needs_confirmation", "not_checked"],
+  "additionalProperties": true,
+  "definitions": {
+    "locator": {
+      "type": "object",
+      "required": ["paragraph_id"],
+      "properties": {
+        "section_id": {"type": "string", "pattern": "^S[0-9]+$"},
+        "paragraph_id": {"type": "string", "pattern": "^S[0-9]+-P[0-9]+$"},
+        "sentence_id": {"type": "string", "pattern": "^S[0-9]+-P[0-9]+-s[0-9]+$"},
+        "char_start": {"type": "integer", "minimum": 0},
+        "char_end": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": true
+    },
+    "evidence_ref": {
+      "type": "object",
+      "required": ["relation", "note"],
+      "properties": {
+        "locator": {"$ref": "#/definitions/locator"},
+        "quote": {"type": "string"},
+        "relation": {"enum": ["supports", "insufficient", "contradicts",
+                              "absent", "external_not_verifiable"]},
+        "note": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "case_id": {
+      "type": ["string", "null"],
+      "description": "copied verbatim from case.json; null only when the case supplied none"
+    },
+    "status": {"enum": ["complete", "partial", "unable-to-judge"]},
+    "coverage": {
+      "type": "object",
+      "required": ["facets_checked", "facets_not_checked"],
+      "properties": {
+        "sections_total": {"type": "integer", "minimum": 0},
+        "sections_audited": {"type": "integer", "minimum": 0},
+        "chars_read": {"type": "integer", "minimum": 0},
+        "chars_total": {"type": "integer", "minimum": 0},
+        "truncated": {"type": "boolean"},
+        "facets_checked": {
+          "type": "array",
+          "items": {"enum": ["fact_check", "citation_support", "method_design",
+                             "statistical_reporting", "inference_chain",
+                             "academic_norms", "cross_section_consistency"]}
+        },
+        "facets_not_checked": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["facet", "reason"],
+            "properties": {
+              "facet": {"enum": ["fact_check", "citation_support",
+                                 "method_design", "statistical_reporting",
+                                 "inference_chain", "academic_norms",
+                                 "cross_section_consistency"]},
+              "reason": {"type": "string", "minLength": 1}
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "text", "kind", "strength", "locator", "quote",
+                     "verdict"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "text": {"type": "string", "minLength": 1},
+          "kind": {"enum": ["author_claim", "cited_opinion",
+                            "stated_hypothetical", "control_condition",
+                            "limitation_statement"]},
+          "strength": {"enum": ["causal", "comparative", "associative",
+                                "descriptive", "speculative"]},
+          "scope": {"type": "string"},
+          "locator": {"$ref": "#/definitions/locator"},
+          "quote": {"type": "string", "minLength": 1},
+          "evidence_refs": {"type": "array",
+                            "items": {"$ref": "#/definitions/evidence_ref"}},
+          "verdict": {"enum": ["supported", "overstated", "unsupported",
+                               "needs_confirmation"]}
+        },
+        "additionalProperties": false
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "facet", "type", "severity", "severity_basis",
+                     "locator", "quote", "why", "recommendation"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "facet": {"enum": ["fact_check", "citation_support", "method_design",
+                             "statistical_reporting", "inference_chain",
+                             "academic_norms", "cross_section_consistency"]},
+          "type": {"enum": ["factual_error", "insufficient_evidence",
+                            "norm_issue", "advisory"]},
+          "severity": {"enum": ["critical", "major", "minor"]},
+          "severity_basis": {
+            "type": "object",
+            "required": ["affects_main_conclusion", "fixable_by_rewording",
+                         "affects_reproducibility", "note"],
+            "properties": {
+              "affects_main_conclusion": {"type": "boolean"},
+              "fixable_by_rewording": {"type": "boolean"},
+              "affects_reproducibility": {"type": "boolean"},
+              "note": {"type": "string", "minLength": 1}
+            },
+            "additionalProperties": false
+          },
+          "claim_ids": {"type": "array", "items": {"type": "string"}},
+          "locator": {"$ref": "#/definitions/locator"},
+          "quote": {"type": "string", "minLength": 1},
+          "why": {"type": "string", "minLength": 1},
+          "cross_section": {
+            "type": ["object", "null"],
+            "properties": {
+              "other_locator": {"$ref": "#/definitions/locator"},
+              "other_quote": {"type": "string"},
+              "relation": {"enum": ["promise_not_delivered",
+                                    "abstract_overstates_body",
+                                    "caliber_mismatch",
+                                    "figure_prose_mismatch",
+                                    "internal_contradiction"]}
+            },
+            "additionalProperties": false
+          },
+          "recommendation": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+              "action": {"enum": ["downgrade_claim", "add_evidence",
+                                  "rewrite_sentence", "report_statistic",
+                                  "move_to_limitations", "state_assumption",
+                                  "restrict_scope", "add_citation",
+                                  "correct_value", "report_missing_method"]},
+              "replacement_text": {"type": "string"},
+              "what_to_add": {"type": "string"}
+            },
+            "additionalProperties": false
+          },
+          "false_positive_guard": {"type": "string"},
+          "confidence": {"enum": ["high", "medium", "low"]}
+        },
+        "additionalProperties": false
+      }
+    },
+    "needs_confirmation": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["item", "what_would_settle_it"],
+        "properties": {
+          "item": {"type": "string", "minLength": 1},
+          "what_would_settle_it": {"type": "string", "minLength": 1},
+          "locator": {"$ref": "#/definitions/locator"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "not_checked": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["item", "reason"],
+        "properties": {
+          "item": {"type": "string", "minLength": 1},
+          "reason": {"type": "string", "minLength": 1}
+        },
+        "additionalProperties": false
+      }
+    },
+    "sources": {"type": "array", "items": {"type": "object"}},
+    "uncertainty": {"type": "array", "items": {"type": "string"}},
+    "change_log": {"type": "array", "items": {"type": "object"}},
+    "summary_note": {"type": "string"}
+  }
+}

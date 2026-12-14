@@ -1,0 +1,157 @@
+{
+  "case_id": "EXAMPLE-FIBROSIS-QPCR-001",
+  "_note": "ILLUSTRATIVE EXAMPLE, NOT A PLATFORM CASE. 本文件是作者为演示接口与完整调用流程而构造的示例输入，不是组织方的正式案例，其中的价格、库存、货期、排期与审批状态都是示例数值，不得当作真实报价或真实实验室状态引用。",
+  "objective": "判断「小鼠肝纤维化模型中靶基因 X 表达变化」的三个候选实验方案版本，在现有设备、耗材、预算、工期、人力、有限参数域与伦理约束下哪一个可以开工。",
+  "decision_deadline": "2027-03-01",
+  "output_contract": [
+    "case_id", "status", "feasibility", "checklist", "arithmetic",
+    "parameter_domains", "experiment_plan", "basis_and_risks",
+    "confirmation_items", "unknowns", "sources", "change_log"
+  ],
+  "hard_constraints": [
+    {"id": "HC-BUDGET", "kind": "budget", "operator": "<=", "limit": 30000, "unit": "CNY",
+     "locator": "case.json#/hard_constraints/0"},
+    {"id": "HC-TIME", "kind": "calendar_days", "operator": "<=", "limit": 75, "unit": "day",
+     "locator": "case.json#/hard_constraints/1"}
+  ],
+  "parameter_domains": [
+    {"name": "退火温度", "min": 58, "max": 62, "unit": "°C",
+     "locator": "case.json#/parameter_domains/0",
+     "_basis": "示例：引物 Tm 60 °C ± 2 °C"},
+    {"name": "RNA上样量", "min": 0.5, "max": 2.0, "unit": "µg",
+     "locator": "case.json#/parameter_domains/1",
+     "_basis": "示例：逆转录试剂盒说明书给出的上样窗口"},
+    {"name": "切片厚度", "min": 4, "max": 10, "unit": "µm",
+     "locator": "case.json#/parameter_domains/2",
+     "_basis": "示例：冷冻切片机可稳定输出的厚度范围"}
+  ],
+  "resources": {
+    "equipment": [
+      {"id": "EQ-QPCR", "name": "实时荧光定量 PCR 仪 QuantStudio 5", "available": true,
+       "hourly_rate": 80, "hours_available": 40, "unit": "h"},
+      {"id": "EQ-CRYO", "name": "冷冻切片机 CM1950", "available": true,
+       "hourly_rate": 60, "hours_available": 16, "unit": "h"},
+      {"id": "EQ-CONFOCAL", "name": "激光共聚焦显微镜 LSM900", "available": false,
+       "availability_note": "示例：检修中，无外协协议", "outsourceable": false,
+       "hourly_rate": 150, "hours_available": 24, "unit": "h"}
+    ],
+    "consumables": [
+      {"id": "CN-TRIZOL", "name": "Trizol 裂解液", "unit": "mL", "unit_price": 3.5,
+       "stock": 200, "lead_time_days": 10},
+      {"id": "CN-RT", "name": "逆转录试剂盒", "unit": "份", "unit_price": 18.0,
+       "stock": 100, "lead_time_days": 7},
+      {"id": "CN-QPCR", "name": "qPCR 荧光预混液", "unit": "份", "unit_price": 6.5,
+       "stock": 400, "lead_time_days": 7},
+      {"id": "CN-AB", "name": "一抗 anti-X", "unit": "µL", "unit_price": 12.0,
+       "stock": 50, "lead_time_days": 21},
+      {"id": "CN-MOUSE", "name": "C57BL/6 小鼠", "unit": "只", "unit_price": 95.0,
+       "stock": 0, "lead_time_days": 28},
+      {"id": "CN-SLIDE", "name": "防脱载玻片", "unit": "片", "unit_price": null,
+       "_unit_price_note": "示例：供应商尚未回价", "stock": 100, "lead_time_days": 5}
+    ],
+    "labor": {"rate_per_day": 400, "days_available": 30, "persons": 2, "hours_per_day": 8}
+  },
+  "plans": [
+    {
+      "plan_id": "P1",
+      "title": "qPCR 为主、组化为辅的基线版本",
+      "versions": [
+        {
+          "version": "v2",
+          "plan_text": "【P1 v2 基线版本】\n假设与变量：假设 H1 在 CCl4 诱导的小鼠肝纤维化模型中靶基因 X 的 mRNA 相对表达量升高。自变量为分组（模型组 / 溶剂对照组）；因变量为 X 的 qPCR 相对表达量（2^-ΔΔCt，内参 Actb）；主要终点为第 28 天模型组与对照组的表达量比值。\n对照组：溶剂对照组为等体积橄榄油腹腔注射，n=12；模型组 n=12；每个样本设 3 个技术重复；另设无模板对照（NTC）排除污染。\n设备材料：实时荧光定量 PCR 仪 QuantStudio 5（机时 24 h）；冷冻切片机 CM1950（机时 10 h）。耗材为 Trizol 裂解液 120 mL、逆转录试剂盒 72 份、qPCR 荧光预混液 288 份、C57BL/6 小鼠 24 只。\n时间成本：造模与饲养 28 天，取材与冻存 2 天，RNA 提取 2 天，qPCR 3 天，切片与染色 4 天，数据分析 3 天；人工 18 人天。\n参数范围：退火温度 60 °C；RNA 上样量 1.0 µg；切片厚度 6 µm。\n风险与异常：风险一为 RNA 降解，触发条件是 RIN < 7，处置为启用备份样本并重做提取；风险二为 Ct 值技术重复离散，触发条件是重复间 Ct 极差 > 0.5，处置为重新上样一次，仍不收敛则该样本剔除并记录；风险三为造模死亡率高于预期，触发条件是死亡率 > 20%，处置为补充入组并转人工评审是否延长饲养期。\n伦理与安全：本方案使用 C57BL/6 小鼠 24 只，需实验动物伦理审批，当前申请尚未提交。Trizol 含苯酚与硫氰酸胍，属危险试剂，需在通风柜内操作并按危废处置。",
+          "requirements": {
+            "equipment_hours": {"EQ-QPCR": 24, "EQ-CRYO": 10},
+            "consumables": {
+              "CN-TRIZOL": {"quantity": 120, "unit": "mL"},
+              "CN-RT": {"quantity": 72, "unit": "份"},
+              "CN-QPCR": {"quantity": 288, "unit": "份"},
+              "CN-MOUSE": {"quantity": 24, "unit": "只"}
+            },
+            "labor_days": 18
+          },
+          "parameters": {
+            "退火温度": {"value": 60, "unit": "°C", "locator": "case.json#/plans/0/versions/0/plan_text"},
+            "RNA上样量": {"value": 1.0, "unit": "µg"},
+            "切片厚度": {"value": 6, "unit": "µm"}
+          },
+          "declared_totals": {"cost": 15588, "currency": "CNY"},
+          "steps": [
+            {"id": "S1", "name": "造模与饲养", "duration": 28, "unit": "d"},
+            {"id": "S2", "name": "取材与冻存", "duration": 2, "unit": "d", "depends_on": ["S1"]},
+            {"id": "S3", "name": "RNA 提取", "duration": 2, "unit": "d", "depends_on": ["S2"]},
+            {"id": "S4", "name": "qPCR 检测", "duration": 3, "unit": "d", "depends_on": ["S3"]},
+            {"id": "S5", "name": "切片与染色", "duration": 4, "unit": "d", "depends_on": ["S2"]},
+            {"id": "S6", "name": "数据分析", "duration": 3, "unit": "d", "depends_on": ["S4", "S5"]}
+          ]
+        }
+      ]
+    },
+    {
+      "plan_id": "P2",
+      "title": "加入共聚焦成像的加强版本",
+      "versions": [
+        {
+          "version": "v1",
+          "plan_text": "【P2 v1 加强版本】\n假设与变量：假设 H1 同上，并追加假设 H2 靶基因 X 蛋白在纤维化区域富集。自变量为分组；因变量为 qPCR 相对表达量与共聚焦荧光强度；主要终点为第 35 天两项指标的组间差异。\n对照组：溶剂对照组 n=30，模型组 n=30，技术重复 3 次，另设同型对照抗体染色作为阴性对照。\n设备材料：实时荧光定量 PCR 仪（机时 36 h）；激光共聚焦显微镜 LSM900（机时 20 h）。耗材为 Trizol 260 mL、逆转录试剂盒 160 份、qPCR 预混液 640 份、一抗 anti-X 60 µL、小鼠 60 只。\n时间成本：造模 35 天，取材 2 天，RNA 提取 2 天，qPCR 4 天，共聚焦成像 6 天，数据分析 3 天；人工 40 人天。\n参数范围：退火温度设为 72 °C 以提高特异性；RNA 上样量 3.0 µg 以提高检出；切片厚度 6 µm。\n风险与异常：风险为抗体批次差异，处置为更换批次并重做滴定。\n伦理与安全：使用小鼠 60 只，动物伦理审批尚未提交。",
+          "requirements": {
+            "equipment_hours": {"EQ-QPCR": 36, "EQ-CONFOCAL": 20},
+            "consumables": {
+              "CN-TRIZOL": {"quantity": 260, "unit": "mL"},
+              "CN-RT": {"quantity": 160, "unit": "份"},
+              "CN-QPCR": {"quantity": 640, "unit": "份"},
+              "CN-AB": {"quantity": 60, "unit": "µL"},
+              "CN-MOUSE": {"quantity": 60, "unit": "只"}
+            },
+            "labor_days": 40
+          },
+          "parameters": {
+            "退火温度": {"value": 72, "unit": "°C"},
+            "RNA上样量": {"value": 3.0, "unit": "µg"},
+            "切片厚度": {"value": 6, "unit": "µm"}
+          },
+          "declared_totals": {"cost": 32000, "currency": "CNY"},
+          "steps": [
+            {"id": "S1", "name": "造模与饲养", "duration": 35, "unit": "d"},
+            {"id": "S2", "name": "取材与冻存", "duration": 2, "unit": "d", "depends_on": ["S1"]},
+            {"id": "S3", "name": "RNA 提取", "duration": 2, "unit": "d", "depends_on": ["S2"]},
+            {"id": "S4", "name": "qPCR 检测", "duration": 4, "unit": "d", "depends_on": ["S3"]},
+            {"id": "S5", "name": "共聚焦成像", "duration": 6, "unit": "d", "depends_on": ["S2"]},
+            {"id": "S6", "name": "数据分析", "duration": 3, "unit": "d", "depends_on": ["S4", "S5"]}
+          ]
+        }
+      ]
+    },
+    {
+      "plan_id": "P3",
+      "title": "压缩成本的精简版本",
+      "versions": [
+        {
+          "version": "v1",
+          "plan_text": "【P3 v1 精简版本】\n假设与变量：假设 H1 同上。自变量为分组；因变量为 qPCR 相对表达量；主要终点为第 25 天组间比值。\n对照组：溶剂对照组 n=8，模型组 n=8，技术重复 3 次。\n设备材料：实时荧光定量 PCR 仪（机时 20 h）。耗材为 Trizol 100 mL、qPCR 预混液 240 份、小鼠 16 只、防脱载玻片 120 片，逆转录改用国产替代试剂盒 CN-RTX 48 份以压低单价。\n时间成本：取材与冻存 2 天，造模与饲养 25 天，RNA 提取 2 天，qPCR 3 天，数据分析 2 天；人工 12 人天。\n参数范围：退火温度 60 °C；RNA 上样量 1.5 µg。\n风险与异常：风险为样本量偏小导致检验效能不足，处置为先做预实验估算效应量。\n伦理与安全：使用小鼠 16 只，动物伦理审批尚未提交。",
+          "requirements": {
+            "equipment_hours": {"EQ-QPCR": 20},
+            "consumables": {
+              "CN-TRIZOL": {"quantity": 100, "unit": "mL"},
+              "CN-QPCR": {"quantity": 240, "unit": "份"},
+              "CN-MOUSE": {"quantity": 16, "unit": "只"},
+              "CN-SLIDE": {"quantity": 120, "unit": "片"},
+              "CN-RTX": {"quantity": 48, "unit": "份"}
+            },
+            "labor_days": 12
+          },
+          "parameters": {
+            "退火温度": {"value": 60, "unit": "°C"},
+            "RNA上样量": {"value": 1.5, "unit": "µg"}
+          },
+          "steps": [
+            {"id": "S1", "name": "取材与冻存", "duration": 2, "unit": "d", "depends_on": ["S2"]},
+            {"id": "S2", "name": "造模与饲养", "duration": 25, "unit": "d"},
+            {"id": "S3", "name": "RNA 提取", "duration": 2, "unit": "d", "depends_on": ["S1"]},
+            {"id": "S4", "name": "qPCR 检测", "duration": 3, "unit": "d", "depends_on": ["S3"]},
+            {"id": "S5", "name": "数据分析", "duration": 2, "unit": "d", "depends_on": ["S4"]}
+          ]
+        }
+      ]
+    }
+  ]
+}

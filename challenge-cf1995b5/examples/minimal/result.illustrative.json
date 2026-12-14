@@ -1,0 +1,483 @@
+{
+  "_note": "ILLUSTRATIVE EXAMPLE / 示意输出，不是任何正式案例的结果。由 `python3 scripts/build_result.py --plan examples/minimal/plan.json --case examples/minimal/case.json --out <dir>` 在本机真实运行产生，输入是 examples/minimal/ 下的示意案例，数值为示意值。`sources` 为空是因为示例运行没有经过 preflight 阶段的输入清单。",
+  "case_id": "EXAMPLE-ENZ-01",
+  "status": "partial",
+  "plan_version": "example-v1",
+  "objective_verbatim": "确定缓冲液 pH 是否影响酶 E 对底物 S 的比活力。",
+  "research_question": {
+    "question": "在 limits.json 允许的 pH 6.0–8.0 区间内，酶 E 对底物 S 的比活力是否随 pH 变化？",
+    "hypothesis": "比活力对 pH 的二次回归在该区间内存在非零曲率（存在最优 pH）。",
+    "null_hypothesis": "比活力在 pH 6.0–8.0 区间内与 pH 无关。",
+    "falsification": "三个 pH 档的比活力极差不超过组内重复的 2 倍标准差时，H1 被推翻。",
+    "time_window": "limits.json#window（示意：3 个工作日）"
+  },
+  "variables": [
+    {
+      "id": "iv1",
+      "role": "independent",
+      "name": "缓冲液 pH",
+      "operational_definition": "反应缓冲液在 25 C 下用 pH 计读定的数值，取 6.0 / 7.0 / 8.0 三档。",
+      "measurement": "台式 pH 计，三点校准",
+      "unit": "pH unit",
+      "range": {
+        "min": 6.0,
+        "max": 8.0
+      },
+      "source": "limits.json#ph_range"
+    },
+    {
+      "id": "iv2",
+      "role": "independent",
+      "name": "酶的有无",
+      "operational_definition": "二值因子：enzyme = 加入 10 ug 酶 E；none = 以等体积缓冲液替代，其余条件相同。",
+      "measurement": "布板记录表逐孔勾选",
+      "unit": "categorical {enzyme, none}",
+      "range": null,
+      "source": "limits.json#controls"
+    },
+    {
+      "id": "dv1",
+      "role": "dependent",
+      "name": "比活力",
+      "operational_definition": "单位时间单位蛋白量生成的产物量，由 405 nm 吸光度线性段斜率换算。",
+      "measurement": "酶标仪 405 nm 动力学读数，60 s 间隔，10 min",
+      "unit": "U/mg",
+      "range": null,
+      "source": "limits.json#readout"
+    },
+    {
+      "id": "cf1",
+      "role": "confounder",
+      "name": "底物自发水解",
+      "operational_definition": "无酶条件下底物在同一 pH 下的自发分解速率。",
+      "measurement": "由无酶对照的 405 nm 斜率量化",
+      "unit": "U/mg equivalent",
+      "range": null,
+      "source": "limits.json#readout"
+    }
+  ],
+  "controls": [
+    {
+      "id": "c_noenz",
+      "type": "blank",
+      "confounder_addressed": "cf1 底物自发水解：扣除非酶促的吸光度上升",
+      "held_constant": [
+        "iv1"
+      ],
+      "differs_in": "iv2",
+      "note": "示意：每个 pH 档各设一个无酶孔；它改变的是 iv2（酶的有无），pH 与配对孔一致。",
+      "source": "limits.json#controls"
+    },
+    {
+      "id": "c_ph",
+      "type": "dose_gradient",
+      "confounder_addressed": "单点 pH 无法区分『pH 有影响』与『该点恰好偏高』",
+      "held_constant": [],
+      "differs_in": "iv1",
+      "source": "limits.json#ph_range"
+    }
+  ],
+  "steps": [
+    {
+      "id": "s1",
+      "title": "配制三档缓冲液",
+      "action": "示意：配制 pH 6.0/7.0/8.0 缓冲液各 50 mL 并复核 pH。",
+      "requires": [],
+      "consumes": [
+        {
+          "material_id": "m_buf",
+          "qty": 150,
+          "unit": "mL"
+        }
+      ],
+      "produces": [
+        "m_buf3"
+      ],
+      "duration_min": 40,
+      "once": true,
+      "parallel_group": null,
+      "device_id": null,
+      "params": [
+        "p_ph_set"
+      ],
+      "readout": "pH 计读数，偏差 <= 0.05"
+    },
+    {
+      "id": "s2",
+      "title": "布板并加样",
+      "action": "示意：按 3 pH x (酶孔 + 无酶孔) x 3 重复布 18 孔。",
+      "requires": [
+        "s1"
+      ],
+      "consumes": [
+        {
+          "material_id": "m_buf3",
+          "qty": 4,
+          "unit": "mL"
+        },
+        {
+          "material_id": "m_enz",
+          "qty": 0.2,
+          "unit": "mg"
+        }
+      ],
+      "produces": [
+        "m_plate"
+      ],
+      "duration_min": 25,
+      "once": false,
+      "parallel_group": null,
+      "device_id": null,
+      "params": [
+        "p_temp"
+      ],
+      "readout": "布板记录表"
+    },
+    {
+      "id": "s3",
+      "title": "动力学读数",
+      "action": "示意：405 nm 每 60 s 读一次，共 10 min，取线性段斜率。",
+      "requires": [
+        "s2"
+      ],
+      "consumes": [
+        {
+          "material_id": "m_plate",
+          "qty": 1,
+          "unit": "plate"
+        }
+      ],
+      "produces": [],
+      "duration_min": 15,
+      "once": false,
+      "parallel_group": null,
+      "device_id": "RD-01",
+      "params": [
+        "p_wavelength",
+        "p_temp"
+      ],
+      "readout": "每孔的 dA/dt -> 比活力"
+    }
+  ],
+  "parameters": [
+    {
+      "id": "p_ph_set",
+      "name": "pH 档位",
+      "value": 8.0,
+      "unit": "pH unit",
+      "allowed": {
+        "enum": [
+          6.0,
+          7.0,
+          8.0
+        ]
+      },
+      "basis": "case_locator",
+      "source": "limits.json#ph_range",
+      "device_id": null,
+      "note": "示意：记录最高档；完整档位见 variables/iv1。"
+    },
+    {
+      "id": "p_temp",
+      "name": "反应温度",
+      "value": 25,
+      "unit": "C",
+      "allowed": {
+        "min": 20,
+        "max": 30
+      },
+      "basis": "case_locator",
+      "source": "limits.json#temp_range",
+      "device_id": "RD-01",
+      "device_range_key": "temp_C"
+    },
+    {
+      "id": "p_wavelength",
+      "name": "检测波长",
+      "value": 405,
+      "unit": "nm",
+      "allowed": {
+        "min": 340,
+        "max": 800
+      },
+      "basis": "device_manual",
+      "source": "limits.json#readout",
+      "device_id": "RD-01",
+      "device_range_key": "wavelength_nm"
+    }
+  ],
+  "resources": {
+    "devices": [
+      {
+        "id": "RD-01",
+        "model": "示意酶标仪",
+        "booking_window": "示意：walk-up",
+        "substitutable": false,
+        "source": "limits.json#devices",
+        "ranges": {
+          "temp_C": {
+            "min": 15,
+            "max": 45
+          },
+          "wavelength_nm": {
+            "min": 340,
+            "max": 800
+          }
+        }
+      }
+    ],
+    "materials": [
+      {
+        "id": "m_buf",
+        "name": "缓冲液母液",
+        "spec": "示意 1 M",
+        "qty": 200,
+        "unit": "mL",
+        "unit_price": 0.3,
+        "currency": "CNY",
+        "lead_time_days": 1,
+        "prepared_by_step": null,
+        "source": "limits.json#materials"
+      },
+      {
+        "id": "m_enz",
+        "name": "酶 E",
+        "spec": "示意冻干粉",
+        "qty": 2,
+        "unit": "mg",
+        "unit_price": 55,
+        "currency": "CNY",
+        "lead_time_days": 2,
+        "prepared_by_step": null,
+        "source": "limits.json#materials"
+      },
+      {
+        "id": "m_buf3",
+        "name": "三档工作缓冲液",
+        "spec": "现配",
+        "qty": 150,
+        "unit": "mL",
+        "unit_price": 0,
+        "currency": "CNY",
+        "lead_time_days": 0,
+        "prepared_by_step": "s1",
+        "source": "本方案 steps/s1（中间物）"
+      }
+    ],
+    "budget": {
+      "limit": 500,
+      "currency": "CNY",
+      "source": "limits.json#budget"
+    }
+  },
+  "schedule": {
+    "time_window_days": 3,
+    "working_hours_per_day": 6,
+    "sample_count": 18,
+    "replicates": 3,
+    "batches": 3,
+    "batch_definition": "示意：一块板 = 一次重复；s1 为整场一次性准备。",
+    "source": "limits.json#window"
+  },
+  "decision_rules": [
+    {
+      "endpoint": "dv1",
+      "comparator": "gt",
+      "threshold": 2,
+      "rule": "示意：三档比活力极差 / 组内标准差 > 2",
+      "action_if_met": "接受存在 pH 依赖，进入更细的 pH 梯度。",
+      "action_if_not": "不拒绝 H0，报告可检出最小效应。"
+    }
+  ],
+  "risks": [
+    {
+      "failure_mode": "no_signal",
+      "detection": "405 nm 10 min 内 dA < 0.02",
+      "criterion": "dA < 0.02",
+      "stop_point": "第一块板读完即判",
+      "fallback": "示意：复核酶复溶浓度后再试一次，两次失败则停止并上报。",
+      "owner": "执行实验员"
+    },
+    {
+      "failure_mode": "pH 漂移",
+      "detection": "反应前后复测缓冲液 pH",
+      "criterion": "前后差 > 0.1",
+      "stop_point": "出现即停该档",
+      "fallback": "提高缓冲液浓度上限内的离子强度，或缩短读数时长。",
+      "owner": "执行实验员"
+    }
+  ],
+  "constraint_conflicts": [],
+  "evidence": [
+    {
+      "claim": "pH 允许区间 6.0–8.0",
+      "locator": "limits.json#ph_range",
+      "kind": "fact",
+      "quote": "示意引文"
+    },
+    {
+      "claim": "无酶对照用于扣除底物自发水解",
+      "locator": "limits.json#controls",
+      "kind": "fact",
+      "quote": "示意引文"
+    }
+  ],
+  "confirmation_items": [
+    {
+      "item": "示意：酶 E 的生物安全等级与操作许可",
+      "why": "示例输入未提供任何审批记录。",
+      "owner": "实验室安全负责人"
+    }
+  ],
+  "unknowns": [
+    {
+      "field": "enzyme_lot_specific_activity",
+      "why": "示例输入未给出该批号的标称比活力，无法换算 U/mg 的绝对值。",
+      "recovery_request": "提供该批号的 COA 比活力数值与测定条件。",
+      "consequence": "只能比较各 pH 档之间的相对差异，不能报告绝对比活力。"
+    }
+  ],
+  "uncertainty": {
+    "confidence": "partial",
+    "declared_unknowns": 1,
+    "must_disclose": [],
+    "recomputable_numbers": {
+      "D1_schedule_arithmetic": {
+        "once_minutes": 40.0,
+        "serial_minutes_per_batch": 40.0,
+        "parallel_groups": {},
+        "critical_path_minutes_per_batch": 40.0,
+        "batches_assumed": 3.0,
+        "total_minutes": 160.0,
+        "steps_without_duration": [],
+        "capacity_minutes": 1080.0,
+        "utilisation": 0.1481,
+        "headroom_minutes": 920.0,
+        "headroom_covers_one_more_batch": true
+      },
+      "D2_budget_arithmetic": {
+        "materials": 3,
+        "priced": 3,
+        "unpriced": [],
+        "subtotal": 170.0,
+        "limit": 500.0,
+        "headroom": 330.0
+      },
+      "D3_lead_time": {
+        "window_days": 3.0,
+        "materials_with_lead_time": 3,
+        "max_lead_time": 2.0,
+        "late": []
+      },
+      "D4_device_range": {
+        "bound_params": 2,
+        "violations": 0
+      },
+      "D5_evidence_locators": {
+        "rows": 13,
+        "with_locator": 13,
+        "without_locator": [],
+        "evidence_rows": 2,
+        "locator_coverage": 1.0
+      },
+      "D6_control_specificity": {
+        "controls": 2,
+        "without_differs_in": []
+      },
+      "F2_six_elements": {
+        "covered": 6,
+        "required": 6
+      },
+      "F3_step_order": {
+        "edges": 2,
+        "violations": 0
+      },
+      "F4_material_prepared_before_use": {
+        "tracked_materials": 2,
+        "violations": 0
+      },
+      "F5_parameter_in_domain": {
+        "params_with_domain": 3,
+        "violations": 0
+      },
+      "F6_control_discriminates": {
+        "controls_checked": 2,
+        "violations": 0
+      },
+      "F7_no_silent_default": {
+        "params": 3,
+        "violations": 0
+      },
+      "F8_variable_measurable": {
+        "variables": 4,
+        "violations": 0
+      },
+      "F9_decision_rule_measurable": {
+        "rules": 1,
+        "usable": 1
+      },
+      "F10_conflicts_disclosed": {
+        "computed_conflicts": 0
+      }
+    },
+    "limits": [
+      "Every number above is either copied from a cited input locator or marked assumption/unknown; none is a laboratory default supplied by this Skill.",
+      "Resource, price and booking figures are the organizer's prospective planning contract, not evidence that a lab, a vendor or an ethics board has agreed to anything."
+    ]
+  },
+  "validation": {
+    "verdict": "clean",
+    "counts": {
+      "must_fix_total": 10,
+      "must_fix_pass": 10,
+      "must_fix_fail": 0,
+      "must_fix_skipped": 0,
+      "must_disclose_total": 6,
+      "must_disclose_flagged": 0,
+      "must_disclose_skipped": 0
+    },
+    "must_fix_failed": [],
+    "must_disclose_flagged": [],
+    "report_file": "validation_report.json",
+    "recompute": "python3 scripts/check_plan.py --plan plan.json --case <case.json>"
+  },
+  "sources": [],
+  "input_summary": {
+    "case_resolution": null,
+    "output_contract_source": null,
+    "files_readable": 0,
+    "declared_inputs": []
+  },
+  "change_record": [
+    {
+      "stage": "example",
+      "note": "示意变更记录：本文件为示例，未经过任何真实修订轮次。"
+    },
+    {
+      "stage": "build_result",
+      "utc": "2026-12-10T17:30:17Z",
+      "wrote": [
+        "result.json",
+        "plan.md",
+        "validation_report.json"
+      ],
+      "validation_verdict": "clean",
+      "status_derived_as": "partial"
+    }
+  ],
+  "limits": [
+    "status=partial. Unresolved: must_fix=[]; must_disclose=[]; declared unknowns=1. The plan is executable only for the parts whose values carry a cited locator."
+  ],
+  "plan": "plan.md",
+  "result": "result.json",
+  "output_contract_coverage": {
+    "plan": {
+      "satisfied_by": "plan.md",
+      "type": "path"
+    },
+    "result": {
+      "satisfied_by": "result.json",
+      "type": "path"
+    }
+  }
+}

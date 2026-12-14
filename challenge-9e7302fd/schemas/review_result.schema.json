@@ -1,0 +1,232 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://example.invalid/schemas/review_result.schema.json",
+  "title": "Research-method and statistics review result",
+  "description": "The canonical shape of /app/output/result.json for a methodology and statistics review. IMPORTANT: this schema describes the canonical blocks this Skill always produces. It is NOT a substitute for the case's own output_contract. Whatever fields the case's output_contract names must ALSO be present as top-level keys, with the case's own spelling; they are additional, not alternative. scripts/verify_review.py enforces both this shape and the case contract, and additionalProperties is true here for exactly that reason.",
+  "type": "object",
+  "required": ["case_id", "status", "findings", "facet_coverage", "passed_checks", "pending_review", "not_checked", "uncertainty", "sources", "reproduction"],
+  "additionalProperties": true,
+  "properties": {
+    "case_id": {
+      "type": "string",
+      "description": "Copied verbatim from the case file. A mismatch can make the whole run unscoreable."
+    },
+    "status": {
+      "enum": ["complete", "partial", "unable-to-judge", "failed"],
+      "description": "complete only if all five facets were checked and nothing is in not_checked. Most honest runs are 'partial'."
+    },
+    "status_reason": {
+      "type": "string",
+      "description": "Required in practice whenever status is not 'complete': what stopped it being complete."
+    },
+    "manuscript": {
+      "type": "object",
+      "description": "What was actually read, so the review is bound to a specific version of a specific file.",
+      "required": ["files", "sha256"],
+      "properties": {
+        "files": {"type": "array", "items": {"type": "string"}},
+        "sha256": {"type": "string"},
+        "extraction_tool": {"type": "string"},
+        "pages": {"type": "integer"},
+        "unreadable_pages": {"type": "array", "items": {"type": "integer"}},
+        "sections_detected": {"type": "integer"},
+        "paragraphs_indexed": {"type": "integer"},
+        "section_detection_confidence": {"enum": ["high", "medium", "low"]},
+        "tables_mentioned": {"type": "array", "items": {"type": "string"}},
+        "figures_mentioned": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "summary": {
+      "type": "object",
+      "description": "Counts only. Never a score, never a publication recommendation.",
+      "properties": {
+        "findings_total": {"type": "integer"},
+        "by_severity": {"type": "object"},
+        "by_defect_class": {"type": "object"},
+        "by_assertion": {"type": "object"},
+        "checks_passed": {"type": "integer"},
+        "pending_review": {"type": "integer"},
+        "not_checked": {"type": "integer"},
+        "headline": {"type": "string"}
+      }
+    },
+    "findings": {
+      "type": "array",
+      "description": "One entry per review comment. Each must be independently re-checkable from its locator and basis alone.",
+      "items": {
+        "type": "object",
+        "required": ["id", "facet", "review_type", "defect_class", "severity", "assertion", "confidence", "title", "locator", "basis", "suggestion"],
+        "additionalProperties": true,
+        "properties": {
+          "id": {"type": "string", "pattern": "^[A-Za-z][-A-Za-z0-9_.]*$",
+                  "description": "Short, stable, unique (F-01, F-02 ...), so an author reply letter can reference it."},
+          "facet": {"enum": ["design", "variables", "statistics", "sample_size", "reporting"],
+                     "description": "One of the task's five review facets."},
+          "review_type": {"enum": ["fact_check", "citation_support", "method_design", "statistical_reporting", "argument_chain", "academic_norms"],
+                     "description": "One of the task's six review types."},
+          "defect_class": {"enum": ["factual_error", "insufficient_evidence", "normative_issue", "advisory"],
+                     "description": "事实错误 / 证据不足 / 规范问题 / 建议性意见."},
+          "severity": {"enum": ["critical", "major", "minor", "advisory"],
+                     "description": "Graded by consequence against the anchors in reference/severity-and-types.md, not by tone."},
+          "assertion": {"enum": ["author_did_wrong", "author_did_not_report", "cannot_determine"],
+                     "description": "The axis that keeps 'got it wrong' apart from 'did not report'. Separate from severity on purpose."},
+          "confidence": {"enum": ["verified", "probable", "needs_confirmation"]},
+          "title": {"type": "string", "minLength": 10,
+                     "description": "One sentence naming the specific problem. Not a category label."},
+          "conclusion_impact": {"type": "string",
+                     "description": "Which stated conclusion this undermines. Expected on every 'critical' finding."},
+          "locator": {
+            "type": "object",
+            "required": ["quote"],
+            "description": "Where in the manuscript. The quote is the authoritative part: verify_review.py proves it occurs verbatim.",
+            "properties": {
+              "file": {"type": "string"},
+              "section": {"type": "string", "description": "Section number and title as printed."},
+              "paragraph_id": {"type": "string", "pattern": "^S[0-9]+\\.P[0-9]+$",
+                     "description": "From scripts/manuscript.py locate. Exact and machine-checkable."},
+              "page": {"type": "integer", "description": "Physical page of the supplied file."},
+              "table": {"type": "string", "description": "e.g. 'Table 2'. Checked against the labels the manuscript actually uses."},
+              "figure": {"type": "string"},
+              "quote": {"type": "string", "minLength": 12,
+                     "description": "Verbatim from the manuscript. Must survive whitespace/unicode normalisation only. A paraphrase here is a fabricated citation."},
+              "quote_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$",
+                     "description": "SHA-256 of the NFKC-normalised, whitespace-collapsed quote. Optional, but if present it is checked."},
+              "corroborating_quote": {
+                "type": "object",
+                "description": "Required in practice when basis.type is internal_inconsistency: the SECOND statement that contradicts the first. Both are verified.",
+                "properties": {
+                  "paragraph_id": {"type": "string"},
+                  "page": {"type": "integer"},
+                  "quote": {"type": "string"}
+                }
+              }
+            }
+          },
+          "basis": {
+            "type": "object",
+            "required": ["type", "detail"],
+            "properties": {
+              "type": {"enum": ["recomputation", "manuscript_text", "internal_inconsistency", "methodological_norm", "reporting_guideline"]},
+              "detail": {"type": "string", "minLength": 20,
+                     "description": "Why this is a finding, in words. 'Statistical method inappropriate' is not a basis; naming the two incompatible statements is."},
+              "tool_record": {
+                "description": "The statcheck.py record: either a path to the saved JSON, or the record inlined. Required when type is 'recomputation'. Its verdict is cross-checked against the assertion.",
+                "oneOf": [{"type": "string"}, {"type": "object"}]
+              },
+              "tool_command": {"type": "string",
+                     "description": "The exact command, so a third party reruns it and gets the same number."},
+              "norm_reference": {"type": "string",
+                     "description": "Guideline item, with its number, e.g. 'CONSORT 2010 item 7a'."}
+            }
+          },
+          "suggestion": {"type": "string", "minLength": 10,
+                     "description": "What the authors should actually do. A finding they cannot act on is not a review comment."}
+        }
+      }
+    },
+    "facet_coverage": {
+      "type": "array",
+      "description": "All five facets must appear, including ones that were not checked. Silence does not score; an honest not_checked does.",
+      "minItems": 5,
+      "items": {
+        "type": "object",
+        "required": ["facet", "status"],
+        "properties": {
+          "facet": {"enum": ["design", "variables", "statistics", "sample_size", "reporting"]},
+          "status": {"enum": ["defects_found", "no_defect_verified", "insufficient_source", "not_applicable", "not_checked"]},
+          "reason": {"type": "string", "description": "Required when status is insufficient_source, not_applicable or not_checked."},
+          "review_types": {"type": "array", "items": {"type": "string"}},
+          "items_checked": {"type": "string", "description": "Which checklist items were walked, e.g. 'C1-C11'."},
+          "findings": {"type": "array", "items": {"type": "string"}},
+          "passed": {"type": "array", "items": {"type": "string"}},
+          "note": {"type": "string"}
+        }
+      }
+    },
+    "passed_checks": {
+      "type": "array",
+      "description": "Checks the manuscript passed, with locators. A review that records only problems cannot be told apart from a review that did not look.",
+      "items": {
+        "type": "object",
+        "required": ["facet", "item", "result"],
+        "properties": {
+          "facet": {"type": "string"},
+          "item": {"type": "string"},
+          "locator": {"type": "object"},
+          "result": {"enum": ["consistent", "present", "adequate"]},
+          "note": {"type": "string"},
+          "tool_command": {"type": "string"}
+        }
+      }
+    },
+    "pending_review": {
+      "type": "array",
+      "description": "待复核. Every finding whose assertion is cannot_determine must appear here, and so must any item needing confirmation.",
+      "items": {
+        "type": "object",
+        "required": ["item", "why_unresolved", "what_would_resolve_it"],
+        "properties": {
+          "finding_id": {"type": "string"},
+          "item": {"type": "string"},
+          "why_unresolved": {"type": "string"},
+          "what_would_resolve_it": {"type": "string",
+                     "description": "Concrete: the raw data, the protocol, the cited paper, the authors' confirmation."}
+        }
+      }
+    },
+    "not_checked": {
+      "type": "array",
+      "description": "未检查项. Out-of-scope or impossible checks, named rather than omitted.",
+      "items": {
+        "type": "object",
+        "required": ["item", "reason"],
+        "properties": {
+          "item": {"type": "string"},
+          "reason": {"type": "string"}
+        }
+      }
+    },
+    "uncertainty": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Everything a reader is entitled to know about the limits of this review: extraction limits, unreadable pages, assumptions a severity rests on, tools unavailable. Every MUST-DISCLOSE item from verify_review.py belongs here."
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Every file read, with its hash, plus any standard applied by name.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {"type": "string"},
+          "ref": {"type": "string"},
+          "role": {"type": "string"},
+          "sha256": {"type": "string"},
+          "note": {"type": "string"}
+        }
+      }
+    },
+    "reproduction": {
+      "type": "object",
+      "required": ["commands"],
+      "description": "How a third party re-derives this sheet.",
+      "properties": {
+        "how": {"type": "string"},
+        "commands": {"type": "array", "items": {"type": "string"}},
+        "tool_versions": {"type": "object"},
+        "input_sha256": {"type": "object"}
+      }
+    },
+    "change_log": {
+      "type": "array",
+      "description": "What was done, in order, including anything downgraded or deleted during the run.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "step": {"type": "string"},
+          "what": {"type": "string"}
+        }
+      }
+    }
+  }
+}

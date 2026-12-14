@@ -1,0 +1,924 @@
+{
+ "_LABEL": "ILLUSTRATIVE EXAMPLE OUTPUT -- NOT A REAL RESULT. This is the review sheet produced by running this Skill end to end on examples/example-manuscript.md, which is itself a fabricated teaching document. It is NOT one of the organiser's three fixed cases and must not be submitted or cited as a case result. It is included to show the interface and the complete output shape. Every number in the embedded basis.tool_record blocks is the real output of the scripts/statcheck.py command quoted alongside it.",
+ "case_id": "ILLUSTRATIVE-method-stats-01",
+ "status": "partial",
+ "status_reason": "All five facets were reviewed and all six review types were addressed, but four groups of items could not be decided from the supplied material (see pending_review) and four are out of scope (see not_checked). 'complete' would overstate what this material supports.",
+ "manuscript": {
+  "files": [
+   "example-manuscript.md"
+  ],
+  "sha256": "a7cf4585337b4d95f651af50ffe0a28eb1d3d71467a9194a8bf765b8a84369b7",
+  "extraction_tool": "plain read (.md)",
+  "pages": 1,
+  "sections_detected": 14,
+  "paragraphs_indexed": 21,
+  "section_detection_confidence": "high",
+  "tables_mentioned": [
+   "Table 1"
+  ],
+  "figures_mentioned": []
+ },
+ "summary": {
+  "findings_total": 14,
+  "by_severity": {
+   "critical": 4,
+   "major": 7,
+   "minor": 3,
+   "advisory": 0
+  },
+  "by_defect_class": {
+   "factual_error": 9,
+   "insufficient_evidence": 4,
+   "normative_issue": 1,
+   "advisory": 0
+  },
+  "by_assertion": {
+   "author_did_wrong": 9,
+   "author_did_not_report": 4,
+   "cannot_determine": 1
+  },
+  "checks_passed": 6,
+  "pending_review": 5,
+  "not_checked": 4,
+  "headline": "Four findings are graded critical: the design and the test reported for it are mutually incompatible (F-01), one baseline SD is mathematically impossible (F-03), an odds ratio lies outside its own interval and contradicts its p value (F-06), and the Discussion asserts causation and a first-line therapy recommendation the design cannot support (F-11). Nine findings are demonstrated errors; four are information the manuscript does not report, which is a different thing and is graded as such; one could not be decided."
+ },
+ "findings": [
+  {
+   "id": "F-01",
+   "facet": "statistics",
+   "review_type": "method_design",
+   "defect_class": "factual_error",
+   "severity": "critical",
+   "assertion": "author_did_wrong",
+   "confidence": "verified",
+   "title": "The design is described as within-participant (each participant their own control) but the comparison is reported as an independent-samples t-test",
+   "locator": {
+    "file": "example-manuscript.md",
+    "page": 1,
+    "section": "2.1 Participants and design / 2.3 Statistical analysis",
+    "paragraph_id": "S8.P1",
+    "quote": "Pre- and post-intervention values were compared using an independent-samples t-test.",
+    "corroborating_quote": {
+     "paragraph_id": "S6.P3",
+     "quote": "Each participant served as their own control, with HbA1c measured before and after the 12-week intervention."
+    }
+   },
+   "basis": {
+    "type": "internal_inconsistency",
+    "detail": "Two statements in Methods describe incompatible analyses. S6.P3 states a within-participant (paired) structure; S8.P1 states an independent-samples test, which treats the before and after values as unrelated. An unpaired test on paired data discards the within-person correlation and uses roughly twice the degrees of freedom it is entitled to, so every p value derived from it is wrong by an unknown amount and in an unknown direction. Note also that S6.P2 describes random assignment to two groups, so the manuscript contains three mutually inconsistent accounts of its own design.",
+    "norm_reference": "CONSORT 2010 item 12a (statistical methods for primary and secondary outcomes)"
+   },
+   "suggestion": "State which comparison the primary analysis actually is. If participants were randomised to two parallel groups, delete the own-control sentence and keep the between-group test. If the design is a within-participant before/after comparison, re-analyse with a paired t-test (or a mixed model) and report the corrected statistic, df and p for the primary outcome and every secondary outcome. Either way, all reported p values must be regenerated.",
+   "conclusion_impact": "The primary outcome claim (mean difference -0.53, p = 0.002) rests on this test; until the design and the test agree, the primary conclusion is unsupported."
+  },
+  {
+   "id": "F-02",
+   "facet": "sample_size",
+   "review_type": "fact_check",
+   "defect_class": "factual_error",
+   "severity": "major",
+   "assertion": "author_did_wrong",
+   "confidence": "verified",
+   "title": "The analysed sample size is reported as 110 in Results and 106 in Methods and Table 1",
+   "locator": {
+    "file": "example-manuscript.md",
+    "page": 1,
+    "section": "3.2 Primary outcome",
+    "paragraph_id": "S11.P1",
+    "quote": "All 110 participants contributed to the primary analysis.",
+    "corroborating_quote": {
+     "paragraph_id": "S6.P1",
+     "quote": "A total of 120 participants were enrolled. Eight were excluded because baseline laboratory data were incomplete, and six were lost to follow-up before the 12-week visit, leaving 106 participants for analysis."
+    }
+   },
+   "basis": {
+    "type": "internal_inconsistency",
+    "detail": "The participant flow in S6.P1 is internally consistent: 120 enrolled minus 8 excluded minus 6 lost to follow-up leaves 106, and Table 1 agrees (54 + 52 = 106). S11.P1 then states 110. The reported df of 104 for the primary test equals 106 - 2, which is consistent with 106 and not with 110, so 110 appears to be the erroneous figure. A reader cannot tell which number the analysis used.",
+    "norm_reference": "CONSORT 2010 item 16 (number analysed in each group)"
+   },
+   "suggestion": "Correct S11.P1 to the number actually analysed, and state it identically in the abstract, the participant flow, Table 1 and every results paragraph. If 110 refers to a different analysis population (for example an intention-to-treat set that retained the four participants with partial data), define both populations in Methods and label every result with the population it used."
+  },
+  {
+   "id": "F-03",
+   "facet": "reporting",
+   "review_type": "fact_check",
+   "defect_class": "factual_error",
+   "severity": "critical",
+   "assertion": "author_did_wrong",
+   "confidence": "verified",
+   "title": "The reported standard deviation of age exceeds the maximum mathematically possible for the reported mean and range",
+   "locator": {
+    "file": "example-manuscript.md",
+    "page": 1,
+    "section": "3.1 Baseline characteristics",
+    "paragraph_id": "S10.P1",
+    "table": "Table 1",
+    "quote": "The mean age of the exercise group was 58.3 ± 21.4 years (range 41 to 72)."
+   },
+   "basis": {
+    "type": "recomputation",
+    "detail": "For n observations confined to [41, 72] with mean 58.3, the variance cannot exceed (58.3-41)(72-58.3), so the sample SD cannot exceed 15.54 at n = 54 (Popoviciu / Bhatia-Davis bound). The reported SD of 21.4 is 1.38 times that hard ceiling, so no dataset of 54 ages between 41 and 72 with a mean of 58.3 can have an SD of 21.4. At least one of the four printed numbers is wrong. The control group's 57.9 ± 8.8 over the same range passes the same check, which suggests a transcription error confined to this one cell.",
+    "tool_record": {
+     "tool": "statcheck.py",
+     "tool_version": "1.0.0",
+     "check": "sd-range",
+     "inputs": {
+      "mean": 58.3,
+      "sd": 21.4,
+      "n": 54,
+      "min": 41.0,
+      "max": 72.0
+     },
+     "computed": {
+      "max_possible_sample_sd": 15.539687474092034,
+      "max_possible_population_sd": 15.395129099815955,
+      "reported_over_bound_ratio": 1.3771190724188214
+     },
+     "reported": {
+      "sd": 21.4
+     },
+     "verdict": "impossible",
+     "tolerance": "SD rounding half-width 0.05",
+     "method": "Popoviciu/Bhatia-Davis bound: for data confined to [min,max] with mean m, the population variance cannot exceed (m-min)(max-m); the sample SD bound multiplies by n/(n-1)",
+     "limits": [
+      "the bound SD <= sqrt(n/(n-1) * (mean-min)(max-mean)) is attained only by a two-point dataset at the extremes; it is a hard upper bound, so only a VIOLATION is informative. Passing this check does not mean the SD is right.",
+      "assumes the reported dispersion is a sample SD (n-1); if it is a SEM or an IQR the bound does not apply"
+     ],
+     "notes": [
+      "reported SD 21.4 exceeds the mathematical maximum 15.5397 for n=54 data points inside [41.0,72.0]; the SD, the range, the mean or n is misreported"
+     ],
+     "locator": "Section 3.1 Baseline characteristics, S10.P1, p.1; Table 1 row 'Age, years'"
+    },
+    "tool_command": "python3 scripts/statcheck.py sd-range --mean 58.3 --sd 21.4 --n 54 --min 41 --max 72"
+   },
+   "suggestion": "Recheck the age data for the exercise group and correct the mean, SD or range in both Table 1 and S10.P1. If 21.4 was a typographical error, state the corrected value; if the range is wrong, give the true minimum and maximum. Because baseline comparability is argued from this table, the corrected values must also be reflected in any baseline comparison.",
+   "conclusion_impact": "Baseline comparability between groups is argued from Table 1; an impossible baseline value undermines the claim that the groups were comparable at entry."
+  },
+  {
+   "id": "F-04",
+   "facet": "reporting",
+   "review_type": "fact_check",
+   "defect_class": "factual_error",
+   "severity": "major",
+   "assertion": "author_did_wrong",
+   "confidence": "verified",
+   "title": "The reported mean satisfaction score cannot be produced by any set of 24 whole-number responses on the stated seven-point scale",
+   "locator": {
+    "file": "example-manuscript.md",
+    "page": 1,
+    "section": "3.3 Secondary outcomes",
+    "paragraph_id": "S12.P3",
+    "quote": "Treatment satisfaction in the subgroup of 24 participants was high\n(mean 5.19, SD 1.32).",
+    "corroborating_quote": {
+     "paragraph_id": "S7.P2",
+     "quote": "Treatment satisfaction was recorded on a seven-point scale from 1 (very dissatisfied) to 7 (very satisfied) in the subgroup of 24 participants who completed the satisfaction questionnaire."
+    }
+   },
+   "basis": {
+    "type": "recomputation",
+    "detail": "A mean of 24 integer responses must equal S/24 for some integer S. The attainable means near the reported value are 5.17 (S = 124) and 5.21 (S = 125); 5.19 is not among them (GRIM test). The applicability precondition is met and quoted: S7.P2 states an integer-anchored seven-point scale. GRIMMER additionally finds no admissible integer sum of squares for the mean/SD pair. Either the mean, the subgroup n, or the number of items averaged is misreported.",
+    "tool_record": {
+     "tool": "statcheck.py",
+     "tool_version": "1.0.0",
+     "check": "grim",
+     "inputs": {
+      "mean": 5.19,
+      "n": 24,
+      "items": 1,
+      "decimals": 2,
+      "integer_evidence": "a seven-point scale from 1 (very dissatisfied) to 7 (very satisfied)"
+     },
+     "computed": {
+      "effective_n": 24,
+      "granularity": 0.01,
+      "attainable_integer_sums": [],
+      "nearest_integer_sums": [
+       122,
+       123,
+       124,
+       125,
+       126
+      ],
+      "nearest_attainable_means": [
+       5.04,
+       5.08,
+       5.12,
+       5.17,
+       5.21,
+       5.25,
+       5.29
+      ],
+      "informative": true
+     },
+     "reported": {
+      "mean": 5.19
+     },
+     "verdict": "impossible",
+     "tolerance": "rounding at 2 decimal place(s)",
+     "method": "a mean of integer data must equal S/(n*items) for some integer S; the reported mean is checked against every S whose quotient rounds to it at the reported precision",
+     "limits": [
+      "GRIM applies ONLY to a mean of integer-valued data (counts, Likert sums, whole-number scores). On continuous measurements it says nothing -- confirm the variable is integer-valued before citing this record.",
+      "a mean computed after dropping cases for missing data has a smaller effective n; if the analysed n is not the stated n, pass the analysed n or treat the result as cannot-evaluate"
+     ],
+     "notes": [
+      "no integer sum over n*items=24 yields 5.19 at 2 decimals; the reported mean, the reported n, or the integer-data assumption is wrong"
+     ],
+     "locator": "Section 3.3, S12.P3, p.1"
+    },
+    "tool_command": "python3 scripts/statcheck.py grim --mean 5.19 --n 24 --decimals 2 --integer-evidence 'a seven-point scale from 1 (very dissatisfied) to 7 (very satisfied)'"
+   },
+   "suggestion": "Recompute the satisfaction mean from the raw responses and report it with the exact number of respondents. State whether the score is a single item or a mean of several items -- if several, give the number of items, because that changes which means are attainable. If some of the 24 questionnaires were incomplete, report the n actually averaged."
+  },
+  {
+   "id": "F-05",
+   "facet": "reporting",
+   "review_type": "statistical_reporting",
+   "defect_class": "factual_error",
+   "severity": "major",
+   "assertion": "author_did_wrong",
+   "confidence": "verified",
+   "title": "The p value reported for fasting glucose is not the p value implied by its own test statistic and degrees of freedom",
+   "locator": {
+    "file": "example-manuscript.md",
+    "page": 1,
+    "section": "3.3 Secondary outcomes",
+    "paragraph_id": "S12.P1",
+    "quote": "Fasting glucose improved more in the exercise group (t = 2.41, df = 104,\np = 0.004)."
+   },
+   "basis": {
+    "type": "recomputation",
+    "detail": "A two-tailed t of 2.41 on 104 degrees of freedom gives p = 0.0177. Allowing for the rounding of the printed t (the whole interval 2.405 to 2.415), the implied p lies in [0.01766, 0.01776]. The printed 0.004 is outside that envelope by a factor of four, so the two printed numbers cannot both be right. Note that the direction of the error favours the authors' hypothesis: 0.004 reads as much stronger evidence than 0.018.",
+    "tool_record": {
+     "tool": "statcheck.py",
+     "tool_version": "1.0.0",
+     "check": "p-from-t",
+     "inputs": {
+      "t": "2.41",
+      "df": "104",
+      "tails": 2
+     },
+     "computed": {
+      "p_used": 0.01770879016087163,
+      "p_envelope": [
+       0.017480592897954738,
+       0.01793963199965157
+      ],
+      "p_one_tailed": 0.008854395080435815,
+      "p_two_tailed": 0.01770879016087163
+     },
+     "reported": {
+      "p": 0.004
+     },
+     "verdict": "inconsistent",
+     "tolerance": "the p envelope implied by the printed statistic's own rounding, widened by half a unit in the reported p's last decimal",
+     "method": "p = I_{df/(df+t^2)}(df/2, 1/2) / 2 via the regularised incomplete beta, evaluated over the rounding box of t",
+     "limits": [
+      "df for an independent two-sample t is n1+n2-2; if the printed df does not match the table's n, the df itself is a separate finding -- check it before trusting this p"
+     ],
+     "notes": [],
+     "locator": "Section 3.3, S12.P1, p.1"
+    },
+    "tool_command": "python3 scripts/statcheck.py p-from-t --t 2.41 --df 104 --reported-p 0.004"
+   },
+   "suggestion": "Recheck the fasting glucose analysis and report the statistic, the degrees of freedom and the exact p value as the software produced them. Apply the same check to every other secondary outcome, since this discrepancy may be systematic rather than isolated.",
+   "conclusion_impact": "Fasting glucose is cited in the Discussion as part of the claim that the effect was consistent across secondary endpoints; at p = 0.018 it would not survive any correction for the twelve comparisons made."
+  },
+  {
+   "id": "F-06",
+   "facet": "reporting",
+   "review_type": "statistical_reporting",
+   "defect_class": "factual_error",
+   "severity": "critical",
+   "assertion": "author_did_wrong",
+   "confidence": "verified",
+   "title": "The reported odds ratio lies outside its own confidence interval, and the interval contradicts the reported p value",
+   "locator": {
+    "file": "example-manuscript.md",
+    "page": 1,
+    "section": "3.3 Secondary outcomes",
+    "paragraph_id": "S12.P2",
+    "quote": "Participants in the exercise group had higher odds of reaching target HbA1c\n(odds ratio 2.14, 95% CI 0.88 to 1.97, p = 0.03)."
+   },
+   "basis": {
+    "type": "recomputation",
+    "detail": "A point estimate must lie inside its own confidence interval; 2.14 is above the upper bound of 1.97. No interval construction produces this, so at least one of the three numbers is wrong. Separately, the interval 0.88 to 1.97 includes the null value of 1, which corresponds to a non-significant result, while the printed p of 0.03 claims significance at the 0.05 level -- the interval and the p value point in opposite directions.",
+    "tool_record": {
+     "tool": "statcheck.py",
+     "tool_version": "1.0.0",
+     "check": "ci-check",
+     "inputs": {
+      "estimate": 2.14,
+      "low": 0.88,
+      "high": 1.97,
+      "conf": 0.95,
+      "scale": "log",
+      "null": 1.0,
+      "alpha": 0.05
+     },
+     "computed": {
+      "estimate_inside_ci": false,
+      "ci_asymmetry_ratio": 1.093144986439069,
+      "implied_se": 0.20558207207284365,
+      "implied_z": 3.700740153860229,
+      "implied_p_two_tailed": 0.00021497152172636594,
+      "implied_p_envelope": [
+       0.00017663352578366892,
+       0.00026015337196310707
+      ],
+      "ci_excludes_null": false,
+      "null_value": 1.0,
+      "scale": "log",
+      "p_vs_ci_agreement": "inconsistent"
+     },
+     "reported": {
+      "p": "0.03"
+     },
+     "verdict": "impossible",
+     "tolerance": "asymmetry tolerance 0.1",
+     "method": "SE = (upper - lower) / (2 * z_{1-(1-conf)/2}); implied z = (estimate - null)/SE; ratio measures handled on the log scale",
+     "limits": [
+      "the CI-implied p uses a normal approximation to the interval; for small n the exact test p can differ by a few percent, so a borderline mismatch is needs_confirmation, not an error",
+      "assumes a 95% interval; if the manuscript used 90% or 99% without saying so, rerun with --conf"
+     ],
+     "notes": [
+      "the point estimate lies OUTSIDE its own confidence interval; no interval construction produces this. Report as a factual error with this record attached."
+     ],
+     "locator": "Section 3.3, S12.P2, p.1"
+    },
+    "tool_command": "python3 scripts/statcheck.py ci-check --estimate 2.14 --low 0.88 --high 1.97 --scale log --reported-p 0.03"
+   },
+   "suggestion": "Recompute the odds ratio and its 95% interval from the 2x2 counts and report all three quantities from the same model output. Give the numerator and denominator for each group so the odds ratio can be reproduced. State whether the model was unadjusted or adjusted, and if adjusted, for what.",
+   "conclusion_impact": "This odds ratio is the only effect estimate offered for the proportion reaching target HbA1c, a result highlighted in the abstract; as printed it supports neither the stated direction nor the stated significance."
+  },
+  {
+   "id": "F-07",
+   "facet": "reporting",
+   "review_type": "fact_check",
+   "defect_class": "factual_error",
+   "severity": "minor",
+   "assertion": "author_did_wrong",
+   "confidence": "verified",
+   "title": "The percentage reaching target HbA1c does not match its own numerator and denominator",
+   "locator": {
+    "file": "example-manuscript.md",
+    "page": 1,
+    "section": "3.3 Secondary outcomes",
+    "paragraph_id": "S12.P1",
+    "quote": "Of the 106 analysed participants, 38\n(36.1%) reached the target HbA1c of below 7.0%"
+   },
+   "basis": {
+    "type": "recomputation",
+    "detail": "38 of 106 is exactly 35.849%, which prints as 35.8% at one decimal place. The band that the printed 36.1% allows is 36.05% to 36.15%, which 35.849% is outside. The discrepancy is small and does not change the interpretation, which is why this is graded minor rather than major -- but it is an arithmetic error on the face of the paper, not a rounding convention.",
+    "tool_record": {
+     "tool": "statcheck.py",
+     "tool_version": "1.0.0",
+     "check": "pct",
+     "inputs": {
+      "numerator": 38.0,
+      "denominator": 106.0,
+      "reported": "36.1"
+     },
+     "computed": {
+      "denominator": 106.0,
+      "reported_percent_band": [
+       36.05,
+       36.15
+      ],
+      "percent": 35.84905660377358,
+      "percent_exact": "1900/53",
+      "tolerance_abs": 0.05
+     },
+     "reported": {
+      "percent": "36.1"
+     },
+     "verdict": "inconsistent",
+     "tolerance": "half a unit in the last printed decimal",
+     "method": "percent = 100*numerator/denominator; the inverse check requires reported_percent/100*denominator to be an integer within the printed percentage's own rounding slack",
+     "limits": [
+      "weighted, age-standardised or imputed percentages are not plain count ratios -- if Methods says so, this check does not apply",
+      "percentages of a subgroup whose denominator differs from the table's column total will mismatch for that reason alone; confirm WHICH denominator the manuscript intends first"
+     ],
+     "notes": [
+      "38.0/106.0 is exactly 35.8491%, outside the band [36.05, 36.15] that the printed value 36.1% allows at 1 decimal(s)"
+     ],
+     "locator": "Section 3.3, S12.P1, p.1"
+    },
+    "tool_command": "python3 scripts/statcheck.py pct --numerator 38 --denominator 106 --reported 36.1"
+   },
+   "suggestion": "Correct the percentage to match the counts, or correct the counts. Apply the same check to the other proportions in the paragraph, including the 40.4% attributed to the historical cohort."
+  },
+  {
+   "id": "F-08",
+   "facet": "statistics",
+   "review_type": "statistical_reporting",
+   "defect_class": "normative_issue",
+   "severity": "major",
+   "assertion": "author_did_not_report",
+   "confidence": "verified",
+   "title": "Twelve secondary endpoints are tested with no adjustment for multiple comparisons and no pre-specification of which is primary among them",
+   "locator": {
+    "file": "example-manuscript.md",
+    "page": 1,
+    "section": "2.3 Statistical analysis",
+    "paragraph_id": "S8.P1",
+    "quote": "Twelve secondary endpoints were\ncompared between groups, and p values are reported without adjustment for\nmultiple comparisons."
+   },
+   "basis": {
+    "type": "recomputation",
+    "detail": "Twelve tests at alpha = 0.05 carry a 46.0% chance of at least one false positive if uncorrected. The Bonferroni threshold is 0.00417. Of the three secondary p values the Results report as significant (0.004 for fasting glucose, 0.01 for six-minute walk distance, 0.04 for systolic blood pressure), only the first falls below that threshold, and F-05 shows that one to be misreported. The manuscript is transparent that it made no adjustment, which is why this is a normative issue rather than a concealed error; but the Discussion then treats the uncorrected results as a consistent pattern.",
+    "tool_record": {
+     "tool": "statcheck.py",
+     "tool_version": "1.0.0",
+     "check": "multiplicity",
+     "inputs": {
+      "tests": 12,
+      "alpha": 0.05,
+      "p_values": [
+       0.004,
+       0.01,
+       0.04
+      ]
+     },
+     "computed": {
+      "bonferroni_threshold": 0.004166666666666667,
+      "expected_false_positives_at_alpha": 0.6000000000000001,
+      "familywise_error_if_uncorrected": 0.45963991233736334,
+      "holm_thresholds_ascending": [
+       0.004166666666666667,
+       0.004545454545454546,
+       0.005,
+       0.005555555555555556,
+       0.00625,
+       0.0071428571428571435,
+       0.008333333333333333,
+       0.01,
+       0.0125,
+       0.016666666666666666,
+       0.025,
+       0.05
+      ],
+      "significant_uncorrected": [
+       0.004,
+       0.01,
+       0.04
+      ],
+      "significant_bonferroni": [
+       0.004
+      ],
+      "significant_holm": [
+       0.004
+      ],
+      "significant_bh_fdr": [
+       0.004
+      ]
+     },
+     "reported": {},
+     "verdict": "cannot-evaluate",
+     "tolerance": null,
+     "method": "Bonferroni alpha/m; Holm step-down alpha/(m-i); Benjamini-Hochberg i/m*alpha; FWER = 1-(1-alpha)^m",
+     "limits": [
+      "the number of tests m is a JUDGEMENT about the analysis family, not a fact this tool can read; state how you counted it in the finding, because the whole verdict depends on it",
+      "a pre-specified single primary endpoint needs no correction however many secondary tests follow it -- correcting it would be the error"
+     ],
+     "notes": [
+      "12 tests at alpha=0.05 carry a 46.0% chance of at least one false positive if uncorrected",
+      "2 of 3 claimed-significant p-values ([0.01, 0.04]) do not survive Bonferroni at alpha/12=0.0041667. This is NOT by itself an error. Whether it is a defect depends on whether these were pre-specified primary endpoints (no correction owed, and correcting them would be the mistake) or exploratory comparisons presented as confirmatory (then it is a normative_issue). Read Methods, then type the finding as normative_issue / author_did_not_report, or as insufficient_evidence / cannot_determine if pre-specification is not stated."
+     ],
+     "locator": "Section 2.3 S8.P1 + Section 3.3 S12.P1, p.1"
+    },
+    "tool_command": "python3 scripts/statcheck.py multiplicity --tests 12 --alpha 0.05 --p 0.004 0.01 0.04"
+   },
+   "suggestion": "Either designate the secondary endpoints as exploratory and say so wherever their p values appear, dropping the word significant for them, or apply a stated correction (Holm or Benjamini-Hochberg) and report both the raw and adjusted p values. State the decision in Methods rather than leaving it to the reader.",
+   "conclusion_impact": "The Discussion's claim that the effect was consistent across secondary endpoints depends entirely on uncorrected p values."
+  },
+  {
+   "id": "F-09",
+   "facet": "sample_size",
+   "review_type": "academic_norms",
+   "defect_class": "insufficient_evidence",
+   "severity": "major",
+   "assertion": "author_did_not_report",
+   "confidence": "verified",
+   "title": "No sample size calculation is reported, so neither the adequacy of n = 106 nor the interpretation of the null secondary results can be appraised",
+   "locator": {
+    "file": "example-manuscript.md",
+    "page": 1,
+    "section": "2.3 Statistical analysis",
+    "paragraph_id": "S8.P1",
+    "quote": "A p value below 0.05 was considered statistically significant. Analyses were performed in standard statistical software."
+   },
+   "basis": {
+    "type": "reporting_guideline",
+    "detail": "Methods section 2.3 is the only place a sample size calculation would appear, and it reports a significance threshold and nothing about sample size, power, the assumed effect size or its source. The manuscript does not state a calculation was omitted either; the information is simply absent. This is a reporting gap and not an analytic error: nothing here shows the sample was too small, only that the question cannot be answered from the manuscript.",
+    "norm_reference": "CONSORT 2010 item 7a (how sample size was determined)"
+   },
+   "suggestion": "Add the pre-study calculation: the assumed between-group difference and its source (pilot data, a named prior study, or a stated minimal clinically important difference), the SD assumed, alpha, target power and the resulting n per group, plus any inflation for expected attrition. If no prior calculation was performed, say so explicitly and present the study as exploratory."
+  },
+  {
+   "id": "F-10",
+   "facet": "design",
+   "review_type": "method_design",
+   "defect_class": "insufficient_evidence",
+   "severity": "major",
+   "assertion": "author_did_not_report",
+   "confidence": "verified",
+   "title": "The randomisation procedure is not described, and blinding of outcome assessors is not addressed",
+   "locator": {
+    "file": "example-manuscript.md",
+    "page": 1,
+    "section": "2.1 Participants and design",
+    "paragraph_id": "S6.P2",
+    "quote": "Participants were randomly assigned to the exercise programme or to usual\ncare. Participants were aware of their allocation."
+   },
+   "basis": {
+    "type": "reporting_guideline",
+    "detail": "The manuscript states that assignment was random but not how the sequence was generated, whether it was stratified or blocked, or how allocation was concealed from the people enrolling participants. Participant unblinding is stated and is unavoidable in an exercise trial, but nothing is said about whether the people measuring HbA1c and the secondary outcomes knew the allocation. HbA1c is a laboratory measure and so fairly robust to assessor expectation; the self-reported physical activity and satisfaction outcomes are not. The absence of a description is not evidence that concealment failed.",
+    "norm_reference": "CONSORT 2010 items 8a, 9, 11a (sequence generation, allocation concealment, blinding)"
+   },
+   "suggestion": "Describe the sequence generation method, the concealment mechanism, and who was blinded. Where blinding was impossible, state it and say which outcomes are therefore at risk of ascertainment bias, specifically the self-reported ones."
+  },
+  {
+   "id": "F-11",
+   "facet": "design",
+   "review_type": "argument_chain",
+   "defect_class": "factual_error",
+   "severity": "critical",
+   "assertion": "author_did_wrong",
+   "confidence": "verified",
+   "title": "The Discussion asserts causation on the basis of a comparison the paper does not establish, and recommends first-line therapy",
+   "locator": {
+    "file": "example-manuscript.md",
+    "page": 1,
+    "section": "4 Discussion",
+    "paragraph_id": "S13.P1",
+    "quote": "Because the improvement was observed in the exercise group and not in usual\ncare, exercise causes improved glycaemic control in this population, and our\nfindings support its adoption as first-line therapy."
+   },
+   "basis": {
+    "type": "manuscript_text",
+    "detail": "The stated inference is that an improvement in one group and not the other establishes causation. Even in a sound randomised trial, that reasoning omits the between-group comparison itself; here the design is additionally self-contradictory (F-01), the analysed n is self-contradictory (F-02), allocation concealment is undescribed (F-10) and participants were unblinded. The further step to first-line therapy adds a comparison against existing first-line treatments that the study never made: no pharmacological comparator appears anywhere in the manuscript. The abstract makes the same causal and therapeutic claims.",
+    "norm_reference": "CONSORT 2010 item 22 (interpretation consistent with results, balancing benefits and harms)"
+   },
+   "suggestion": "Rewrite the Discussion and the abstract conclusion to state the observed between-group difference and its interval, with the limitations named. Remove the first-line therapy recommendation, which no comparison in this study supports, or justify it against a named comparator and the relevant trial evidence."
+  },
+  {
+   "id": "F-12",
+   "facet": "statistics",
+   "review_type": "argument_chain",
+   "defect_class": "factual_error",
+   "severity": "major",
+   "assertion": "author_did_wrong",
+   "confidence": "verified",
+   "title": "Equal effectiveness across age groups is claimed from a non-significant subgroup result, with no interaction test",
+   "locator": {
+    "file": "example-manuscript.md",
+    "page": 1,
+    "section": "4 Discussion",
+    "paragraph_id": "S13.P2",
+    "quote": "Blood pressure did not differ significantly between the subgroup of\nparticipants older than 65 years, indicating that the intervention is\nequally effective in older and younger adults."
+   },
+   "basis": {
+    "type": "manuscript_text",
+    "detail": "Two distinct errors in one sentence. First, absence of a significant difference is not evidence of equivalence; with a subgroup of this size the interval around the difference will be wide enough to include effects that would matter clinically, and no interval is given. Second, a claim about whether an effect differs between age groups requires a test of the age-by-treatment interaction, not a comparison performed inside one subgroup. Methods describes no subgroup analysis or interaction term at all, so this analysis is also unreported.",
+    "norm_reference": "CONSORT 2010 item 18 (subgroup analyses, pre-specified vs exploratory)"
+   },
+   "suggestion": "Replace the claim with the estimated difference and its confidence interval, and state whether the subgroup analysis was pre-specified. If the question is whether the effect varies with age, fit and report an age-by-treatment interaction term. If the interval is too wide to settle the question, say that the data cannot resolve it rather than reporting equal effectiveness."
+  },
+  {
+   "id": "F-13",
+   "facet": "variables",
+   "review_type": "method_design",
+   "defect_class": "insufficient_evidence",
+   "severity": "minor",
+   "assertion": "author_did_not_report",
+   "confidence": "verified",
+   "title": "Neither the exercise intervention nor the usual-care comparator is defined in enough detail to be reproduced or appraised",
+   "locator": {
+    "file": "example-manuscript.md",
+    "page": 1,
+    "section": "2.1 Participants and design",
+    "paragraph_id": "S6.P1",
+    "quote": "Adults aged 40 to 75 years with type 2 diabetes attending the clinic between\nMarch and November were invited to take part."
+   },
+   "basis": {
+    "type": "reporting_guideline",
+    "detail": "The intervention is named only as a 12-week structured exercise programme. Its modality, frequency, session duration, intensity target, supervision and measured adherence are absent, and usual care is not characterised at all, so the contrast being estimated is undefined. Outcome measurement is similarly thin: Methods does not state the HbA1c assay, whether the same laboratory and method were used at both visits, or how the secondary outcomes were measured. Handling of missing data beyond the eight exclusions is not described.",
+    "norm_reference": "CONSORT 2010 item 5 (interventions with sufficient detail to allow replication); TIDieR checklist"
+   },
+   "suggestion": "Add the intervention specification (modality, frequency, duration, intensity, supervision, and measured adherence), describe what usual care consisted of, name the HbA1c assay and confirm it was unchanged between visits, and state how missing outcome data were handled."
+  },
+  {
+   "id": "F-14",
+   "facet": "variables",
+   "review_type": "citation_support",
+   "defect_class": "insufficient_evidence",
+   "severity": "minor",
+   "assertion": "cannot_determine",
+   "confidence": "needs_confirmation",
+   "title": "The manuscript cites no literature and names no software, so several methodological claims have no checkable source",
+   "locator": {
+    "file": "example-manuscript.md",
+    "page": 1,
+    "section": "2.3 Statistical analysis",
+    "paragraph_id": "S8.P1",
+    "quote": "Analyses were performed in standard statistical software."
+   },
+   "basis": {
+    "type": "reporting_guideline",
+    "detail": "There is no reference list in the supplied material and no in-text citation anywhere, so claims such as exercise is widely recommended in the Introduction and the clinical target of HbA1c below 7.0% have no cited source. The analysis software is not named or versioned. Whether references exist in a part of the manuscript that was not supplied cannot be determined from this material, so this is recorded as pending rather than as an established omission.",
+    "norm_reference": "ICMJE Recommendations, section on references"
+   },
+   "suggestion": "Supply the reference list and cite a source for each clinical claim and for the HbA1c target. Name the statistical software and its version, and name the package used for any model reported."
+  }
+ ],
+ "facet_coverage": [
+  {
+   "facet": "design",
+   "status": "defects_found",
+   "review_types": [
+    "method_design",
+    "argument_chain",
+    "academic_norms"
+   ],
+   "items_checked": "A1-A8 of reference/checklist.md",
+   "findings": [
+    "F-10",
+    "F-11"
+   ],
+   "passed": [
+    "A2 (a concurrent usual-care comparator is described)",
+    "A5 (a baseline table is present, Table 1)"
+   ],
+   "note": "A1 and A6 could not be separated from F-01: the manuscript gives three incompatible accounts of its own design, so design type and primary-endpoint pre-specification are judged only to the extent F-01 allows."
+  },
+  {
+   "facet": "variables",
+   "status": "defects_found",
+   "review_types": [
+    "method_design",
+    "citation_support"
+   ],
+   "items_checked": "B1-B8",
+   "findings": [
+    "F-13",
+    "F-14"
+   ],
+   "passed": [
+    "B2 (the satisfaction scale's anchors and direction are stated, S7.P2)",
+    "B5 (HbA1c is reported in % throughout, consistently)"
+   ],
+   "note": "B7 (missing-data handling) is covered by F-13; B3/B4 are not applicable because no covariate model or categorisation is reported."
+  },
+  {
+   "facet": "statistics",
+   "status": "defects_found",
+   "review_types": [
+    "method_design",
+    "statistical_reporting",
+    "argument_chain"
+   ],
+   "items_checked": "C1-C11",
+   "findings": [
+    "F-01",
+    "F-08",
+    "F-12"
+   ],
+   "passed": [
+    "C3 (normality assessment is named: Shapiro-Wilk, S8.P1)",
+    "C10 (the primary test reports t, df and p together, and df = 104 is consistent with the analysed n of 106)"
+   ],
+   "note": "C4 (variance homogeneity) was recomputed from the Table 1 SDs and the two groups' dispersions are similar; recorded in passed_checks. C6/C7/C11 are not applicable: no repeated-measures, interaction or clustered model is reported."
+  },
+  {
+   "facet": "sample_size",
+   "status": "defects_found",
+   "review_types": [
+    "fact_check",
+    "academic_norms"
+   ],
+   "items_checked": "D1-D8",
+   "findings": [
+    "F-02",
+    "F-09"
+   ],
+   "passed": [
+    "D6 (the enrolment arithmetic in S6.P1 is internally consistent: 120 - 8 - 6 = 106)"
+   ],
+   "note": "D3, D4, D5 and D8 cannot be assessed at all because no sample size calculation exists (F-09); they are listed in pending_review rather than reported as separate defects, to avoid counting one reporting gap five times."
+  },
+  {
+   "facet": "reporting",
+   "status": "defects_found",
+   "review_types": [
+    "fact_check",
+    "statistical_reporting"
+   ],
+   "items_checked": "E1-E12",
+   "findings": [
+    "F-03",
+    "F-04",
+    "F-05",
+    "F-06",
+    "F-07"
+   ],
+   "passed": [
+    "E2/E4/E5 for the primary outcome (the mean difference, its interval and its p value are mutually consistent)",
+    "E8 for the Table 1 sex proportions (both recompute exactly)",
+    "E6 for the control group's age (within the mathematical bound)"
+   ],
+   "note": "E11 (reporting-standard conformance) was assessed against CONSORT 2010 and is reflected in the norm_reference field of F-01, F-02, F-09, F-10, F-11 and F-12 rather than as a separate finding."
+  }
+ ],
+ "passed_checks": [
+  {
+   "facet": "reporting",
+   "item": "E4/E5 primary outcome p value vs its own statistic and interval",
+   "locator": {
+    "paragraph_id": "S11.P1",
+    "page": 1,
+    "quote": "t = −3.08, df = 104, p = 0.003; mean difference −0.53, 95% CI −0.87 to −0.19, p = 0.002"
+   },
+   "result": "consistent",
+   "note": "A two-tailed t of -3.08 on 104 df gives p = 0.0026, which rounds to the printed 0.003. The interval -0.87 to -0.19 implies a standard error of 0.173 and so p = 0.0023, matching the printed 0.002, and it excludes zero in agreement with the significance claim. Recomputing the t from the Table 1 descriptives independently reproduces -3.08. These four printed quantities are mutually consistent; whether the TEST is the right one is a separate matter, raised in F-01.",
+   "tool_command": "python3 scripts/statcheck.py p-from-t --t -3.08 --df 104 --reported-p 0.003; python3 scripts/statcheck.py ci-check --estimate -0.53 --low -0.87 --high -0.19 --reported-p 0.002; python3 scripts/statcheck.py ttest-from-desc --mean1 -1.24 --sd1 0.86 --n1 54 --mean2 -0.71 --sd2 0.91 --n2 52 --reported-t -3.08 --reported-p 0.003"
+  },
+  {
+   "facet": "reporting",
+   "item": "E8 proportions in Table 1",
+   "locator": {
+    "paragraph_id": "S10.P1",
+    "page": 1,
+    "table": "Table 1",
+    "quote": "Twenty-two of 54 participants in the exercise group (40.7%) were women."
+   },
+   "result": "consistent",
+   "note": "22/54 = 40.741%, which prints as 40.7%. The control group's 20/52 = 38.46% likewise prints as the stated 38.5%. Both pass.",
+   "tool_command": "python3 scripts/statcheck.py pct --numerator 22 --denominator 54 --reported 40.7"
+  },
+  {
+   "facet": "reporting",
+   "item": "E6 mean/SD against range, control group",
+   "locator": {
+    "paragraph_id": "S10.P1",
+    "page": 1,
+    "table": "Table 1",
+    "quote": "57.9 ± 8.8"
+   },
+   "result": "consistent",
+   "note": "With the same range of 41 to 72 and n = 52, the maximum possible SD is 15.4, and 8.8 is well inside it. This is the control-group counterpart of F-03 and it passes, which is what makes F-03 look like a localised transcription error rather than a systematic problem with the age data.",
+   "tool_command": "python3 scripts/statcheck.py sd-range --mean 57.9 --sd 8.8 --n 52 --min 41 --max 72"
+  },
+  {
+   "facet": "sample_size",
+   "item": "D6 participant flow arithmetic",
+   "locator": {
+    "paragraph_id": "S6.P1",
+    "page": 1,
+    "quote": "A total of 120 participants were enrolled. Eight were excluded because baseline laboratory data were incomplete, and six were lost to follow-up before the 12-week visit, leaving 106 participants for analysis."
+   },
+   "result": "consistent",
+   "note": "120 - 8 - 6 = 106, and Table 1's 54 + 52 = 106 agrees. The flow itself is sound; the inconsistency is the figure of 110 in Results (F-02), not the flow."
+  },
+  {
+   "facet": "statistics",
+   "item": "C3/C4 normality and variance homogeneity",
+   "locator": {
+    "paragraph_id": "S8.P1",
+    "page": 1,
+    "quote": "Normality\nwas assessed with the Shapiro–Wilk test."
+   },
+   "result": "consistent",
+   "note": "A normality check is named, which many manuscripts omit. The two groups' primary-outcome SDs (0.86 and 0.91) are close enough that the equal-variance assumption is not in question, and the Welch and Student recomputations agree to two decimal places. Neither the result of the Shapiro-Wilk test nor the decision rule applied to it is reported, which is a minor gap noted in pending_review rather than a defect."
+  },
+  {
+   "facet": "design",
+   "item": "A2 comparator, plus ethics and competing interests statements",
+   "locator": {
+    "paragraph_id": "S6.P4",
+    "page": 1,
+    "quote": "The study was approved by the institutional ethics committee (ref.\n2024-ILL-0001) and all participants gave written informed consent. The authors declare no competing interests."
+   },
+   "result": "consistent",
+   "note": "A concurrent usual-care comparator is described, and ethics approval, informed consent and a competing-interests statement are all present. Trial registration is absent, which is recorded in pending_review."
+  }
+ ],
+ "pending_review": [
+  {
+   "finding_id": "F-14",
+   "item": "Whether the manuscript has a reference list and in-text citations",
+   "why_unresolved": "No reference list appears in the supplied material and no in-text citation marker appears anywhere in the text. Whether references exist in a portion of the manuscript that was not supplied cannot be determined from this material.",
+   "what_would_resolve_it": "The complete submission including the reference list, or confirmation from the editor that the supplied file is complete."
+  },
+  {
+   "item": "D3/D4/D5/D8 -- the basis, arithmetic and adequacy of the sample size, and the interpretation of the null secondary results",
+   "why_unresolved": "All four depend on a sample size calculation that the manuscript does not contain (F-09). Nothing in the material shows the sample was too small or too large; the question is unanswerable as submitted, which is a different statement from the study being underpowered.",
+   "what_would_resolve_it": "The pre-study calculation with its assumed effect size and that effect size's source."
+  },
+  {
+   "item": "C3 -- the result of the Shapiro-Wilk test and the decision rule applied to it",
+   "why_unresolved": "The test is named (S8.P1) but neither its result nor the action taken on a non-normal result is reported, so whether the parametric tests were appropriate for these data cannot be judged.",
+   "what_would_resolve_it": "The test statistics and p values per outcome and group, and the stated rule for switching to a non-parametric test."
+  },
+  {
+   "item": "A3/A6 -- trial registration and pre-specification of the primary endpoint",
+   "why_unresolved": "No registration number or protocol reference appears in the material, so whether the primary endpoint and the twelve secondary endpoints were pre-specified cannot be verified. Their absence from the text is established; whether a registration exists is not.",
+   "what_would_resolve_it": "A trial registry identifier, or the dated protocol and statistical analysis plan."
+  },
+  {
+   "item": "Whether the 110 in S11.P1 or the 106 elsewhere is the figure the analysis actually used",
+   "why_unresolved": "The reported df of 104 is consistent with 106, which suggests 110 is the error, but this is an inference from one number and the authors have not stated which population was analysed.",
+   "what_would_resolve_it": "The authors' confirmation of the analysed n, or the analysis output showing the case count."
+  }
+ ],
+ "not_checked": [
+  {
+   "item": "Verification of cited sources against the original literature (review_type: citation_support)",
+   "reason": "No reference list was supplied and no external literature was available in the run environment. Only the internal, manuscript-checkable part of citation support was assessed (F-14). The Skill does not retrieve or read cited papers; see the out-of-scope list in reference/checklist.md."
+  },
+  {
+   "item": "Image integrity (duplication, splicing, adjustment)",
+   "reason": "The supplied material contains no images, and pixel-level forensic analysis is outside this Skill's scope in any case."
+  },
+  {
+   "item": "Re-analysis of individual-level data",
+   "reason": "Only summary statistics were supplied. The recomputations performed are those that summary statistics can support; they are listed with their commands so each can be rerun."
+  },
+  {
+   "item": "Substantive clinical judgement about whether the magnitude of the HbA1c change is clinically important",
+   "reason": "This is a domain judgement about the field's standards, not a methodological or statistical property of the manuscript. It is out of scope and is left to the handling editor and subject reviewers."
+  }
+ ],
+ "uncertainty": [
+  "Section titles come from automatic heading detection (confidence: high, 14 headings). Paragraph ids are exact; a section TITLE could still be mislabelled, so every finding also carries a verbatim quote, which is the authoritative locator.",
+  "Page numbers are physical pages of the supplied file. This example is a single-page Markdown file, so every locator reads page 1; on a PDF the page numbers are real and may differ from the page numbers printed on the page.",
+  "F-01's severity assumes the primary analysis is the one described in S8.P1. If the analysis actually performed was the between-group test implied by S6.P2 and Table 1, the defect is a Methods description error rather than an analysis error -- still major, but not critical. The authors' reply should settle which it is.",
+  "GRIM and GRIMMER (F-04) were run only after quoting the manuscript's own statement that the scale is integer-anchored. They were NOT applied to HbA1c, age, or any other continuous measurement, where they are invalid and would return 'impossible' for correct values.",
+  "The multiplicity arithmetic in F-08 counts twelve tests because Methods says twelve secondary endpoints. If the analysis family is larger or smaller, the Bonferroni threshold changes; the count is stated so it can be contested.",
+  "No external literature was consulted. Nothing in this review asserts that a cited source says or does not say something."
+ ],
+ "sources": [
+  {
+   "path": "example-manuscript.md",
+   "role": "manuscript under review",
+   "sha256": "a7cf4585337b4d95f651af50ffe0a28eb1d3d71467a9194a8bf765b8a84369b7",
+   "note": "fabricated teaching document, not a real paper"
+  },
+  {
+   "path": "examples/example-case.json",
+   "role": "case definition",
+   "note": "illustrative case file, not an official case"
+  },
+  {
+   "ref": "CONSORT 2010 Statement",
+   "role": "reporting standard used for the norm_reference fields",
+   "note": "applied from the checklist items named in each finding; the standard's text was not retrieved during the run"
+  },
+  {
+   "ref": "reference/checklist.md",
+   "role": "item list this review walked (A1-A8, B1-B8, C1-C11, D1-D8, E1-E12)"
+  }
+ ],
+ "reproduction": {
+  "how": "Every finding either quotes the manuscript verbatim or carries the exact command that produced its number. To re-derive the sheet: build the index, then rerun each tool_command, then run the gate.",
+  "commands": [
+   "python3 scripts/manuscript.py preflight --workdir work --outdir output",
+   "python3 scripts/manuscript.py build --input examples/example-manuscript.md --workdir work",
+   "python3 scripts/statcheck.py <per-finding command in basis.tool_command>",
+   "python3 scripts/verify_review.py --result examples/example-review.json --index work/index.json --case examples/example-case.json"
+  ],
+  "tool_versions": {
+   "manuscript.py": "1.0.0",
+   "statcheck.py": "1.0.0",
+   "verify_review.py": "1.0.0",
+   "python": "3.8+ standard library only"
+  }
+ },
+ "change_log": [
+  {
+   "step": "preflight",
+   "what": "probed the environment before reading the manuscript; recorded available extractors"
+  },
+  {
+   "step": "index",
+   "what": "built paper.txt and index.json; 14 sections, 21 paragraphs, 1 table label"
+  },
+  {
+   "step": "facet sweep",
+   "what": "walked reference/checklist.md items A1-E12, recording each as finding / passed / pending / not-applicable"
+  },
+  {
+   "step": "recomputation",
+   "what": "ran the statcheck commands quoted in basis.tool_command; embedded each record in its finding"
+  },
+  {
+   "step": "severity grading",
+   "what": "graded against the conclusion-impact anchors in reference/severity-and-types.md; downgraded F-07 from major to minor because the arithmetic error does not change the interpretation"
+  },
+  {
+   "step": "gate",
+   "what": "ran verify_review.py; repaired the locators it rejected and disclosed what it flagged"
+  }
+ ],
+ "review_sheet": "see the `findings` array in this file",
+ "evidence_and_boundaries": "see `passed_checks`, `pending_review`, `uncertainty` and `sources` in this file",
+ "result_status": "see `facet_coverage` and `status` in this file"
+}

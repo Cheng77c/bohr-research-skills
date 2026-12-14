@@ -1,0 +1,291 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/experiment-plan/plan.schema.json",
+  "title": "plan.json — experiment plan interchange contract",
+  "description": "The structure the model writes in stage 2 and that scripts/check_plan.py and scripts/build_result.py consume. It is DECLARATIVE: the runtime scripts are stdlib-only and do NOT import a JSON-Schema validator, so this file documents and freezes the contract rather than enforcing it. Validate it yourself with any draft 2020-12 validator; the bundled examples/minimal/plan.json validates against it.",
+  "x-version": "1.0.0",
+  "x-six-mandatory-elements": {
+    "hypothesis_and_variables": "research_question + variables",
+    "controls": "controls",
+    "equipment_and_materials": "resources.devices + resources.materials",
+    "time_and_cost": "schedule + steps[].duration_min + resources.budget",
+    "parameter_ranges": "parameters[].allowed",
+    "risks_and_exceptions": "risks"
+  },
+  "type": "object",
+  "required": ["case_id", "plan_version", "objective_verbatim",
+               "research_question", "variables", "controls", "steps",
+               "parameters", "resources", "schedule", "decision_rules",
+               "risks", "evidence", "confirmation_items", "unknowns",
+               "change_record"],
+  "additionalProperties": true,
+  "$defs": {
+    "basis": {
+      "description": "Where a value comes from. `assumption` and `unknown` oblige a matching entry in `unknowns` (gate F7).",
+      "enum": ["case_locator", "device_manual", "pilot", "literature",
+               "assumption", "unknown"]
+    },
+    "domain": {
+      "description": "A finite domain. Either an interval or an enumeration. null means the case declares none, and the domain gates record `skipped`.",
+      "oneOf": [
+        {"type": "null"},
+        {"type": "object", "required": ["enum"],
+         "properties": {"enum": {"type": "array", "minItems": 1}}},
+        {"type": "object",
+         "properties": {"min": {"type": ["number", "null"]},
+                        "max": {"type": ["number", "null"]}},
+         "anyOf": [{"required": ["min"]}, {"required": ["max"]}]}
+      ]
+    },
+    "locator": {
+      "type": "string",
+      "description": "Where the value was read: file#page/section/table, or the literal words assumption / unknown. A bare claim with no locator is counted by gate D5."
+    }
+  },
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1,
+                "description": "Copied verbatim from the case file. Placeholders (example-case, TBD, <...>) fail gate F1."},
+    "plan_version": {"type": "string",
+                     "description": "Your own version label, e.g. 'v4 (revised from candidate B)'."},
+    "objective_verbatim": {"type": "string",
+                           "description": "The stated objective quoted exactly, not paraphrased."},
+    "research_question": {
+      "type": "object",
+      "required": ["question", "hypothesis", "falsification"],
+      "properties": {
+        "question": {"type": "string"},
+        "hypothesis": {"type": "string"},
+        "null_hypothesis": {"type": "string"},
+        "falsification": {"type": "string",
+                          "description": "The observation that would refute the hypothesis."},
+        "time_window": {"type": ["string", "null"]}
+      }
+    },
+    "variables": {
+      "type": "array", "minItems": 1,
+      "description": "At least one role=independent and one role=dependent (gate F8).",
+      "items": {
+        "type": "object",
+        "required": ["id", "role", "name", "operational_definition", "source"],
+        "properties": {
+          "id": {"type": "string"},
+          "role": {"enum": ["independent", "dependent", "covariate", "confounder"]},
+          "name": {"type": "string"},
+          "operational_definition": {"type": "string", "minLength": 1},
+          "measurement": {"type": ["string", "null"]},
+          "unit": {"type": ["string", "null"]},
+          "range": {"$ref": "#/$defs/domain"},
+          "source": {"$ref": "#/$defs/locator"}
+        }
+      }
+    },
+    "controls": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "type", "confounder_addressed", "source"],
+        "properties": {
+          "id": {"type": "string"},
+          "type": {"enum": ["blank", "negative", "positive", "vehicle",
+                            "dose_gradient", "historical", "sham", "other"]},
+          "confounder_addressed": {"type": "string", "minLength": 1,
+                                   "description": "Which confounder this control removes. Required by the rubric; empty fails gate F6."},
+          "held_constant": {"type": "array", "items": {"type": "string"},
+                            "description": "Variable ids held constant. Every id must be declared in `variables`."},
+          "differs_in": {"type": ["string", "null"],
+                         "description": "The one declared variable id this control varies. null is allowed but is reported by gate D6 as unverifiable."},
+          "note": {"type": "string"},
+          "source": {"$ref": "#/$defs/locator"}
+        }
+      }
+    },
+    "steps": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "action", "requires"],
+        "properties": {
+          "id": {"type": "string"},
+          "title": {"type": "string"},
+          "action": {"type": "string",
+                     "description": "What the operator does, in executable terms."},
+          "requires": {"type": "array", "items": {"type": "string"},
+                       "description": "Prerequisite step ids. Must be declared steps, must appear earlier in this array, and must not form a cycle (gate F3)."},
+          "consumes": {"type": "array", "items": {
+            "type": "object", "required": ["material_id"],
+            "properties": {"material_id": {"type": "string"},
+                           "qty": {"type": ["number", "null"]},
+                           "unit": {"type": ["string", "null"]}}}},
+          "produces": {"type": "array", "items": {"type": "string"},
+                       "description": "Material ids this step makes available (gate F4)."},
+          "duration_min": {"type": ["number", "null"],
+                           "description": "Minutes. null makes the schedule arithmetic report the step as unmeasured instead of assuming a duration."},
+          "once": {"type": "boolean",
+                   "description": "true = campaign-level setup counted once; false/absent = counted once per batch."},
+          "parallel_group": {"type": ["string", "null"],
+                             "description": "Steps sharing a group label collapse to the group's longest member in the schedule arithmetic."},
+          "device_id": {"type": ["string", "null"]},
+          "params": {"type": "array", "items": {"type": "string"}},
+          "readout": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "parameters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "value", "unit", "allowed", "basis", "source"],
+        "properties": {
+          "id": {"type": "string"},
+          "name": {"type": "string"},
+          "value": {"description": "null means not derivable; it then belongs in `unknowns` (gate F7)."},
+          "unit": {"type": ["string", "null"]},
+          "allowed": {"$ref": "#/$defs/domain"},
+          "basis": {"$ref": "#/$defs/basis"},
+          "source": {"$ref": "#/$defs/locator"},
+          "device_id": {"type": ["string", "null"]},
+          "device_range_key": {
+            "type": ["string", "null"],
+            "description": "Which key of that device's `ranges` map this parameter is measured against. Gate D4 compares ONLY when both this key and the device entry exist; it never guesses which instrument range a parameter belongs to."},
+          "note": {"type": "string"}
+        }
+      }
+    },
+    "resources": {
+      "type": "object",
+      "required": ["devices", "materials", "budget"],
+      "properties": {
+        "devices": {"type": "array", "items": {
+          "type": "object", "required": ["id", "model", "source"],
+          "properties": {
+            "id": {"type": "string"}, "model": {"type": "string"},
+            "ranges": {"type": "object",
+                       "description": "quantity name -> domain, e.g. {\"temp_C\": {\"min\": 15, \"max\": 60}}.",
+                       "additionalProperties": {"$ref": "#/$defs/domain"}},
+            "booking_window": {"type": ["string", "null"]},
+            "substitutable": {"type": "boolean",
+                              "description": "Whether the case declares a replacement. The task asks for substitutable vs non-substitutable to be marked."},
+            "note": {"type": "string"},
+            "source": {"$ref": "#/$defs/locator"}}}},
+        "materials": {"type": "array", "items": {
+          "type": "object", "required": ["id", "name", "source"],
+          "properties": {
+            "id": {"type": "string"}, "name": {"type": "string"},
+            "spec": {"type": ["string", "null"]},
+            "qty": {"type": ["number", "null"]},
+            "unit": {"type": ["string", "null"]},
+            "unit_price": {"type": ["number", "null"],
+                           "description": "null suppresses the cost total entirely (gate D2); it is never replaced by a typical price."},
+            "currency": {"type": ["string", "null"]},
+            "lead_time_days": {"type": ["number", "null"]},
+            "prepared_by_step": {"type": ["string", "null"],
+                                 "description": "For intermediates. Must not contradict a step's `produces` (gate F4)."},
+            "note": {"type": "string"},
+            "source": {"$ref": "#/$defs/locator"}}}},
+        "budget": {"type": "object",
+                   "properties": {"limit": {"type": ["number", "null"]},
+                                  "currency": {"type": ["string", "null"]},
+                                  "covers": {"type": "string"},
+                                  "source": {"$ref": "#/$defs/locator"}}}
+      }
+    },
+    "schedule": {
+      "type": "object",
+      "properties": {
+        "time_window_days": {"type": ["number", "null"]},
+        "working_hours_per_day": {"type": ["number", "null"]},
+        "sample_count": {"type": ["number", "null"]},
+        "replicates": {"type": ["number", "null"]},
+        "batches": {"type": ["number", "null"],
+                    "description": "How many times the per-batch step set runs. Defaults to `replicates` when absent."},
+        "batch_definition": {"type": "string",
+                             "description": "What one batch is. The schedule arithmetic serialises batches; state this so a reviewer can see the model."},
+        "window_derivation": {"type": "string"},
+        "source": {"$ref": "#/$defs/locator"}
+      }
+    },
+    "decision_rules": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "required": ["endpoint", "comparator"],
+        "properties": {
+          "endpoint": {"type": "string",
+                       "description": "Must be the id of a role=dependent variable (gate F9)."},
+          "comparator": {"enum": ["gt", "lt", "ge", "le", "eq", "ne", "qualitative"]},
+          "threshold": {"type": ["number", "null"],
+                        "description": "Required unless comparator=qualitative, in which case both actions must be stated."},
+          "rule": {"type": "string"},
+          "action_if_met": {"type": "string"},
+          "action_if_not": {"type": "string"}
+        }
+      }
+    },
+    "risks": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["failure_mode", "detection", "criterion", "stop_point",
+                     "fallback", "owner"],
+        "properties": {
+          "failure_mode": {"type": "string"},
+          "detection": {"type": "string"},
+          "criterion": {"type": "string",
+                        "description": "An observable trip point, not 'be careful'."},
+          "stop_point": {"type": "string"},
+          "fallback": {"type": "string"},
+          "owner": {"type": "string", "description": "A role, never a person's name."}
+        }
+      }
+    },
+    "constraint_conflicts": {
+      "type": "array",
+      "description": "Every conflict the must-disclose arithmetic computes must appear here by tag, or gate F10 fails. Tags in use: schedule_overrun, budget_overrun, lead_time_overrun, device_range_overrun.",
+      "items": {"type": "object", "required": ["tag", "detail", "resolution"],
+                "properties": {"tag": {"type": "string"},
+                               "detail": {"type": "string"},
+                               "resolution": {"type": "string",
+                                              "description": "What was changed and what capability was given up."},
+                               "source": {"$ref": "#/$defs/locator"}}}
+    },
+    "evidence": {
+      "type": "array",
+      "items": {"type": "object", "required": ["claim", "locator", "kind"],
+                "properties": {"claim": {"type": "string"},
+                               "locator": {"$ref": "#/$defs/locator"},
+                               "kind": {"enum": ["fact", "inference",
+                                                 "assumption", "unknown"]},
+                               "quote": {"type": ["string", "null"]}}}
+    },
+    "confirmation_items": {
+      "type": "array",
+      "description": "Safety, ethics, instrument availability and expert decisions that are NOT yet established fact.",
+      "items": {"type": "object", "required": ["item", "why", "owner"],
+                "properties": {"item": {"type": "string"},
+                               "why": {"type": "string"},
+                               "owner": {"type": "string"}}}
+    },
+    "unknowns": {
+      "type": "array",
+      "description": "Anything not derivable from the input. A plausible laboratory default here instead of an entry is the failure this Skill exists to prevent.",
+      "items": {"type": "object",
+                "required": ["field", "why", "recovery_request"],
+                "properties": {"field": {"type": "string"},
+                               "why": {"type": "string"},
+                               "recovery_request": {"type": "string",
+                                                    "description": "The exact question or file needed to close the gap."},
+                               "consequence": {"type": "string",
+                                               "description": "What the plan cannot conclude while this is open."}}}
+    },
+    "change_record": {
+      "type": "array",
+      "items": {"type": "object",
+                "properties": {"stage": {"type": "string"},
+                               "field": {"type": "string"},
+                               "before": {},
+                               "after": {},
+                               "reason": {"type": "string"},
+                               "evidence": {"type": "string"},
+                               "note": {"type": "string"}}}
+    }
+  }
+}

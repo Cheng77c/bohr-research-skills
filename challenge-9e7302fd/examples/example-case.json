@@ -1,0 +1,51 @@
+{
+  "_comment": "ILLUSTRATIVE EXAMPLE ONLY. This is a hand-written case file in the shape the platform uses, so the Skill's interface can be demonstrated offline. It is NOT one of the organiser's three fixed cases, and the manuscript it points at is a fabricated teaching document. Field names and nesting WILL differ between real cases: SKILL.md step 1 tells you to read the actual /input/case.json and discover its keys rather than assume these.",
+  "case_id": "ILLUSTRATIVE-method-stats-01",
+  "domain": "clinical-endocrinology",
+  "task_file": "/input/task.md",
+  "study_materials": {
+    "manuscript": "example-manuscript.md"
+  },
+  "input_files": [
+    {
+      "path": "example-manuscript.md",
+      "note": "relative to this file; a real case gives absolute /input/... paths and a sha256"
+    }
+  ],
+  "review_facets": [
+    "study_design",
+    "variable_definitions",
+    "statistical_methods",
+    "sample_size_and_power",
+    "results_reporting"
+  ],
+  "review_types": [
+    "fact_check",
+    "citation_support",
+    "method_design",
+    "statistical_reporting",
+    "argument_chain",
+    "academic_norms"
+  ],
+  "grounding_policy": {
+    "require_verbatim_quote": true,
+    "require_locator": true,
+    "distinguish_not_reported_from_wrong": true,
+    "severity_must_match_defect_nature": true,
+    "uncertainty_disclosure": "Items that cannot be decided from the supplied material must be reported as pending_review with what would resolve them. Do not invent data, do not infer unreported values, and do not assume content from a file name or a domain label."
+  },
+  "output_contract": {
+    "required_fields": [
+      "case_id",
+      "review_sheet",
+      "evidence_and_boundaries",
+      "result_status"
+    ],
+    "descriptions": {
+      "review_sheet": "Path to the per-finding review sheet (location, defect type, severity, basis, suggested revision)",
+      "evidence_and_boundaries": "Path to the evidence record: manuscript quotes, recomputation records, and items awaiting confirmation",
+      "result_status": "Per-facet status: passed / defects found / pending review / not checked"
+    }
+  },
+  "output_root": "/app/output"
+}

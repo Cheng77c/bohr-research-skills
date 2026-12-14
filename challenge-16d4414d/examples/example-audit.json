@@ -1,0 +1,437 @@
+{
+  "_note": "ILLUSTRATIVE OUTPUT, not an official case result. This is the audit.json a run of this Skill produced on examples/example-case.json, whose manuscript is an invented sample. It is included to show the exact shape the model must write and the shape check_audit.py verifies. It is NOT a prepared answer: no script reads it, and a real run overwrites /app/work/audit.json from scratch.",
+  "case_id": "EXAMPLE-001",
+  "status": "complete",
+  "coverage": {
+    "sections_total": 5,
+    "sections_audited": 5,
+    "chars_read": 768,
+    "chars_total": 768,
+    "truncated": false,
+    "facets_checked": [
+      "fact_check",
+      "citation_support",
+      "method_design",
+      "statistical_reporting",
+      "inference_chain",
+      "cross_section_consistency"
+    ],
+    "facets_not_checked": [
+      {
+        "facet": "academic_norms",
+        "reason": "the case supplies five body sections only; there is no declarations, funding, ethics or data-availability section in the material, so norms compliance cannot be assessed either way and is not reported as a defect"
+      }
+    ]
+  },
+  "claims": [
+    {
+      "id": "C1",
+      "text": "Coffee intake causally reduces stroke risk in all adults.",
+      "kind": "author_claim",
+      "strength": "causal",
+      "scope": "all adults",
+      "locator": {
+        "section_id": "S4",
+        "paragraph_id": "S4-P1",
+        "sentence_id": "S4-P1-s1",
+        "char_start": 602,
+        "char_end": 667
+      },
+      "quote": "Coffee therefore causes a reduction in stroke risk in all adults.",
+      "evidence_refs": [
+        {
+          "locator": {
+            "section_id": "S2",
+            "paragraph_id": "S2-P1",
+            "sentence_id": "S2-P1-s1",
+            "char_start": 228,
+            "char_end": 339
+          },
+          "quote": "A cross-sectional survey of 400 adults recorded coffee intake and self-reported stroke history in one hospital.",
+          "relation": "contradicts",
+          "note": "a cross-sectional survey measures exposure and outcome at one time point in one hospital, so it establishes neither temporality nor a population beyond the sampled 400."
+        },
+        {
+          "locator": {
+            "section_id": "S3",
+            "paragraph_id": "S3-P1",
+            "sentence_id": "S3-P1-s1",
+            "char_start": 452,
+            "char_end": 529
+          },
+          "quote": "Coffee intake was associated with lower stroke risk (OR 0.8, 95% CI 0.6-0.9).",
+          "relation": "insufficient",
+          "note": "the paper's own Results sentence uses the word 'associated'; the Discussion silently upgrades it to 'causes'."
+        }
+      ],
+      "verdict": "unsupported"
+    },
+    {
+      "id": "C2",
+      "text": "Coffee reduces stroke risk (stated without qualification as the paper's conclusion).",
+      "kind": "author_claim",
+      "strength": "causal",
+      "scope": "unrestricted",
+      "locator": {
+        "section_id": "S5",
+        "paragraph_id": "S5-P1",
+        "sentence_id": "S5-P1-s1",
+        "char_start": 739,
+        "char_end": 766
+      },
+      "quote": "Coffee reduces stroke risk.",
+      "evidence_refs": [
+        {
+          "locator": {
+            "section_id": "S3",
+            "paragraph_id": "S3-P1",
+            "sentence_id": "S3-P1-s1",
+            "char_start": 452,
+            "char_end": 529
+          },
+          "quote": "Coffee intake was associated with lower stroke risk (OR 0.8, 95% CI 0.6-0.9).",
+          "relation": "insufficient",
+          "note": "the single reported estimate is an unadjusted association in one hospital sample; the conclusion drops every qualifier including the design, the sample and the confidence interval."
+        }
+      ],
+      "verdict": "unsupported"
+    },
+    {
+      "id": "C3",
+      "text": "Higher coffee intake is associated with lower stroke risk in this sample.",
+      "kind": "author_claim",
+      "strength": "associative",
+      "scope": "the 400 surveyed adults at one hospital",
+      "locator": {
+        "section_id": "S3",
+        "paragraph_id": "S3-P1",
+        "sentence_id": "S3-P1-s1",
+        "char_start": 452,
+        "char_end": 529
+      },
+      "quote": "Coffee intake was associated with lower stroke risk (OR 0.8, 95% CI 0.6-0.9).",
+      "evidence_refs": [
+        {
+          "locator": {
+            "section_id": "S2",
+            "paragraph_id": "S2-P1",
+            "sentence_id": "S2-P1-s1",
+            "char_start": 228,
+            "char_end": 339
+          },
+          "quote": "A cross-sectional survey of 400 adults recorded coffee intake and self-reported stroke history in one hospital.",
+          "relation": "insufficient",
+          "note": "the design supports an association, but no covariate adjustment, no group denominators and no p-value are reported, so even the association is reported incompletely."
+        }
+      ],
+      "verdict": "needs_confirmation"
+    },
+    {
+      "id": "C4",
+      "text": "Other authors have questioned the interpretation that coffee lowers stroke risk.",
+      "kind": "cited_opinion",
+      "strength": "descriptive",
+      "scope": "attributed to reference [3]",
+      "locator": {
+        "section_id": "S4",
+        "paragraph_id": "S4-P1",
+        "sentence_id": "S4-P1-s2",
+        "char_start": 668,
+        "char_end": 721
+      },
+      "quote": "Previous work has questioned this interpretation [3].",
+      "evidence_refs": [
+        {
+          "relation": "absent",
+          "note": "no reference list and no cited text were supplied, so what [3] actually argues could not be checked. The sentence is correctly attributed and is not itself a defect; what follows from it is finding F5."
+        }
+      ],
+      "verdict": "needs_confirmation"
+    }
+  ],
+  "findings": [
+    {
+      "id": "F1",
+      "facet": "inference_chain",
+      "type": "insufficient_evidence",
+      "severity": "critical",
+      "severity_basis": {
+        "affects_main_conclusion": true,
+        "fixable_by_rewording": true,
+        "affects_reproducibility": false,
+        "note": "The causal verb and the universal scope are both in the sentence that states the paper's main interpretation, so the main conclusion as written is not what the design can deliver."
+      },
+      "claim_ids": [
+        "C1",
+        "C3"
+      ],
+      "locator": {
+        "section_id": "S4",
+        "paragraph_id": "S4-P1",
+        "sentence_id": "S4-P1-s1",
+        "char_start": 602,
+        "char_end": 667
+      },
+      "quote": "Coffee therefore causes a reduction in stroke risk in all adults.",
+      "why": "The inference marker 'therefore' connects an association to a causal claim with no intervening premise. The design is a cross-sectional survey, so exposure and outcome were measured at the same time and no temporal order was established; reverse causation (people who have had a stroke reduce caffeine) would produce the same association. 'All adults' also extends the claim beyond the 400 hospital respondents who were sampled.",
+      "cross_section": {
+        "other_locator": {
+          "section_id": "S2",
+          "paragraph_id": "S2-P1",
+          "sentence_id": "S2-P1-s1",
+          "char_start": 228,
+          "char_end": 339
+        },
+        "other_quote": "A cross-sectional survey of 400 adults recorded coffee intake and self-reported stroke history in one hospital.",
+        "relation": "caliber_mismatch"
+      },
+      "recommendation": {
+        "action": "downgrade_claim",
+        "replacement_text": "In this cross-sectional sample of 400 hospital respondents, higher coffee intake was associated with lower odds of self-reported stroke; the design cannot establish whether coffee intake preceded the stroke, so no causal inference is drawn.",
+        "what_to_add": "A sentence naming reverse causation as an explanation the design cannot exclude."
+      },
+      "confidence": "high"
+    },
+    {
+      "id": "F2",
+      "facet": "cross_section_consistency",
+      "type": "insufficient_evidence",
+      "severity": "critical",
+      "severity_basis": {
+        "affects_main_conclusion": true,
+        "fixable_by_rewording": true,
+        "affects_reproducibility": false,
+        "note": "The conclusion is the sentence most readers will carry away, and it is strictly stronger than both the Results sentence and the Methods design."
+      },
+      "claim_ids": [
+        "C2"
+      ],
+      "locator": {
+        "section_id": "S5",
+        "paragraph_id": "S5-P1",
+        "sentence_id": "S5-P1-s1",
+        "char_start": 739,
+        "char_end": 766
+      },
+      "quote": "Coffee reduces stroke risk.",
+      "why": "The Results sentence says 'was associated with'; the Conclusion says 'reduces'. The same finding is therefore reported at two different strengths in the same manuscript, and the stronger of the two is the one left unqualified: no design, no sample, no confidence interval and no population restriction.",
+      "cross_section": {
+        "other_locator": {
+          "section_id": "S3",
+          "paragraph_id": "S3-P1",
+          "sentence_id": "S3-P1-s1",
+          "char_start": 452,
+          "char_end": 529
+        },
+        "other_quote": "Coffee intake was associated with lower stroke risk (OR 0.8, 95% CI 0.6-0.9).",
+        "relation": "abstract_overstates_body"
+      },
+      "recommendation": {
+        "action": "downgrade_claim",
+        "replacement_text": "Higher coffee intake was associated with lower odds of self-reported stroke in this single-centre cross-sectional sample (OR 0.8, 95% CI 0.6 to 0.9); prospective confirmation is required.",
+        "what_to_add": ""
+      },
+      "confidence": "high"
+    },
+    {
+      "id": "F3",
+      "facet": "cross_section_consistency",
+      "type": "insufficient_evidence",
+      "severity": "major",
+      "severity_basis": {
+        "affects_main_conclusion": false,
+        "fixable_by_rewording": false,
+        "affects_reproducibility": false,
+        "note": "One of the two stated objectives is not delivered; the primary estimate is unaffected, but the paper does not answer a question it set itself."
+      },
+      "claim_ids": [],
+      "locator": {
+        "section_id": "S1",
+        "paragraph_id": "S1-P1",
+        "sentence_id": "S1-P1-s2",
+        "char_start": 65,
+        "char_end": 213
+      },
+      "quote": "This study aims to test whether coffee intake reduces stroke risk in adults, and to examine the dose-response relationship across intake categories.",
+      "why": "The introduction states two objectives. Results delivers the first and explicitly says the second was not estimated. Methods records exposure in three categories, so the data to estimate it exist. The paper neither reports the dose-response nor gives a reason for omitting it, and the omission is not carried into the Conclusion.",
+      "cross_section": {
+        "other_locator": {
+          "section_id": "S3",
+          "paragraph_id": "S3-P1",
+          "sentence_id": "S3-P1-s2",
+          "char_start": 530,
+          "char_end": 584
+        },
+        "other_quote": "The dose-response across categories was not estimated.",
+        "relation": "promise_not_delivered"
+      },
+      "recommendation": {
+        "action": "add_evidence",
+        "replacement_text": "",
+        "what_to_add": "Category-specific odds ratios with 95% confidence intervals for the three intake categories and a p for trend; or, if that analysis was not possible, a sentence in Methods stating why and a matching edit removing the objective from the Introduction."
+      },
+      "confidence": "high"
+    },
+    {
+      "id": "F4",
+      "facet": "statistical_reporting",
+      "type": "insufficient_evidence",
+      "severity": "major",
+      "severity_basis": {
+        "affects_main_conclusion": true,
+        "fixable_by_rewording": false,
+        "affects_reproducibility": true,
+        "note": "Whether the estimate is adjusted changes what it means, and without denominators and a model specification the number cannot be recomputed."
+      },
+      "claim_ids": [
+        "C3"
+      ],
+      "locator": {
+        "section_id": "S3",
+        "paragraph_id": "S3-P1",
+        "sentence_id": "S3-P1-s1",
+        "char_start": 452,
+        "char_end": 529
+      },
+      "quote": "Coffee intake was associated with lower stroke risk (OR 0.8, 95% CI 0.6-0.9).",
+      "why": "The only estimate in the manuscript is reported without a model specification, without any covariates, without the number of cases and non-cases in each intake category, and without a p-value. Nothing states whether OR 0.8 is crude or adjusted. Since the Discussion's causal claim depends on confounding having been handled, the absence of any adjustment statement is load-bearing, not cosmetic.",
+      "recommendation": {
+        "action": "report_statistic",
+        "replacement_text": "",
+        "what_to_add": "The model (logistic regression), the reference category, the covariate list, the number of cases and non-cases per intake category, and both the crude and adjusted odds ratios with 95% confidence intervals."
+      },
+      "confidence": "high"
+    },
+    {
+      "id": "F5",
+      "facet": "citation_support",
+      "type": "insufficient_evidence",
+      "severity": "major",
+      "severity_basis": {
+        "affects_main_conclusion": true,
+        "fixable_by_rewording": false,
+        "affects_reproducibility": false,
+        "note": "A published objection to exactly this interpretation is cited and then left unanswered in the sentence immediately after the causal claim, so the main conclusion is asserted over an acknowledged counter-argument."
+      },
+      "claim_ids": [
+        "C1",
+        "C4"
+      ],
+      "locator": {
+        "section_id": "S4",
+        "paragraph_id": "S4-P1",
+        "sentence_id": "S4-P1-s2",
+        "char_start": 668,
+        "char_end": 721
+      },
+      "quote": "Previous work has questioned this interpretation [3].",
+      "why": "The Discussion asserts causation and then, in the next sentence, records that previous work has questioned that very interpretation. The objection is neither summarised nor answered, and the causal claim is not softened in response. An acknowledged counter-argument that receives no reply leaves the main conclusion resting on nothing the reader can check.",
+      "recommendation": {
+        "action": "add_evidence",
+        "replacement_text": "",
+        "what_to_add": "One or two sentences stating what [3] argues, which of its points this study's data can address, and which it cannot; and, if the objection stands, a weaker interpretation in the preceding sentence."
+      },
+      "false_positive_guard": "The quoted sentence carries a citation marker, so it reports someone else's position and would normally be a carve-out rather than a defect. It is filed here because the finding is not about the cited view being wrong: it is about the authors citing an objection to their own interpretation and leaving it unanswered while keeping the causal wording. The cited opinion itself is recorded as claim C4 with verdict needs_confirmation, not as an error.",
+      "confidence": "medium"
+    },
+    {
+      "id": "F6",
+      "facet": "method_design",
+      "type": "insufficient_evidence",
+      "severity": "major",
+      "severity_basis": {
+        "affects_main_conclusion": true,
+        "fixable_by_rewording": false,
+        "affects_reproducibility": false,
+        "note": "The outcome is self-reported with no confirmation, which can bias the single reported estimate in either direction by an unquantified amount."
+      },
+      "claim_ids": [
+        "C3"
+      ],
+      "locator": {
+        "section_id": "S2",
+        "paragraph_id": "S2-P1",
+        "sentence_id": "S2-P1-s3",
+        "char_start": 383,
+        "char_end": 437
+      },
+      "quote": "No imaging confirmation was available for the outcome.",
+      "why": "The outcome is self-reported stroke history with no imaging confirmation, which means stroke subtype is unknown and non-stroke events may be counted as strokes. The manuscript reports this fact in Methods but never carries it into the Discussion or the Conclusion, both of which speak about stroke risk as if the outcome were verified. There is also no sensitivity analysis and no estimate of the misclassification rate.",
+      "cross_section": {
+        "other_locator": {
+          "section_id": "S5",
+          "paragraph_id": "S5-P1",
+          "sentence_id": "S5-P1-s1",
+          "char_start": 739,
+          "char_end": 766
+        },
+        "other_quote": "Coffee reduces stroke risk.",
+        "relation": "caliber_mismatch"
+      },
+      "recommendation": {
+        "action": "move_to_limitations",
+        "replacement_text": "",
+        "what_to_add": "A limitations paragraph stating that the outcome is self-reported and unverified, that stroke subtype is unknown, and what direction of bias that could produce; plus a sensitivity analysis on any subset with record confirmation if one exists."
+      },
+      "confidence": "high"
+    }
+  ],
+  "needs_confirmation": [
+    {
+      "item": "What reference [3] actually argues. No reference list or cited text was supplied with this case, so citation-to-source fidelity could not be checked for any citation in the manuscript.",
+      "what_would_settle_it": "The reference list and the abstract of [3].",
+      "locator": {
+        "section_id": "S4",
+        "paragraph_id": "S4-P1"
+      }
+    },
+    {
+      "item": "Whether OR 0.8 is crude or adjusted. The manuscript does not say, so finding F4 reports the omission rather than asserting the estimate is confounded.",
+      "what_would_settle_it": "The analysis code or model output behind the Results sentence.",
+      "locator": {
+        "section_id": "S3",
+        "paragraph_id": "S3-P1"
+      }
+    },
+    {
+      "item": "Whether the material supplied is the whole manuscript. Five short body sections were supplied with no abstract, no declarations and no reference list; if more sections exist, the academic-norms facet and the citation checks should be re-run on the full text.",
+      "what_would_settle_it": "The complete manuscript file."
+    }
+  ],
+  "not_checked": [
+    {
+      "item": "Academic norms (ethics, consent, funding, conflicts, data availability)",
+      "reason": "no declarations section was supplied in the case material; absence from an excerpt is not evidence of absence from the manuscript"
+    },
+    {
+      "item": "Citation-to-source fidelity",
+      "reason": "no reference list or cited full texts were supplied"
+    },
+    {
+      "item": "Figures and tables",
+      "reason": "none were supplied and none are referred to in the text"
+    },
+    {
+      "item": "Abstract-to-body consistency",
+      "reason": "no abstract was supplied; the conclusion-to-results comparison was done instead (finding F2)"
+    }
+  ],
+  "sources": [
+    {
+      "kind": "inline_case_field",
+      "ref": "case.json -> manuscript (5 sections, 768 chars)",
+      "note": "indexed to manuscript.txt; every quote was re-sliced from it by check_audit.py"
+    }
+  ],
+  "change_log": [
+    {
+      "stage": "prepare_case",
+      "change": "indexed 5 inline sections / 5 paragraphs"
+    },
+    {
+      "stage": "audit",
+      "change": "4-claim ledger (1 cited opinion kept out of the findings as a carve-out) and 6 findings across 5 facets; academic_norms declared not-checked with a reason rather than guessed"
+    }
+  ],
+  "summary_note": "The manuscript reports one unadjusted association and then states it three times at three different strengths: 'associated with' in Results, 'causes ... in all adults' in the Discussion, and a bare 'Coffee reduces stroke risk' in the Conclusion. Fix the Conclusion and the Discussion first, because both are stronger than the design allows and neither is reparable by adding data. Then report the estimate properly (model, covariates, denominators) and either deliver the dose-response the Introduction promises or withdraw the objective. The cited objection in [3] needs an answer, not just a mention. One sentence that looks like a contradiction is not one: citing [3] is correct attribution, and it is recorded as a claim rather than an error."
+}

@@ -1,0 +1,176 @@
+{
+  "_note": "ILLUSTRATIVE EXAMPLE, NOT A PLATFORM CASE RESULT. 这是「阶段二：模型填空」的示例产物，对应 examples/minimal/case.json。所有判断、引文与条件都是针对该示例输入写的，不是组织方正式案例的答案。",
+  "recommended_version": "P1@v2",
+  "recommendation_basis": "P1@v2 是三个版本中唯一没有阻塞项的：成本 15588 在 30000 预算内、工期 66 天在 75 天内、三个参数都落在有限域内、设备均已声明可用、步骤前置顺序正确。决定性约束是预算与有限参数域：P2@v1 同时超预算 6250 元并有两个参数越界，P3@v1 用了契约外的试剂盒且步骤顺序不可执行。若动物伦理审批无法在造模开始前取得，P1@v2 也不能开工——这是它唯一的待确认条件，不是可以绕过的建议。",
+  "versions": [
+    {
+      "ref": "P1@v2",
+      "verdict": "conditionally_feasible",
+      "verdict_reason": "七类中六类成立，伦理与安全待审批确认；小鼠需采购（28 天货期已计入工期）。无阻塞项。",
+      "conditions": [
+        "在造模开始前取得实验动物伦理审批（IACUC 申请表、动物使用方案、麻醉与安乐死 SOP），否则不得启动 S1。",
+        "Trizol 使用前完成危化品风险评估并留存 SDS、危废处置记录。",
+        "C57BL/6 小鼠库存为 0、货期 28 天，需在项目启动日下单；该 28 天已计入 66 天总工期。"
+      ],
+      "checklist": [
+        {"category": "assumptions_and_variables", "status": "satisfied",
+         "evidence": [{"quote": "自变量为分组（模型组 / 溶剂对照组）", "locator": "case.json#/plans/0(P1@v2)"},
+                      {"quote": "主要终点为第 28 天模型组与对照组的表达量比值", "locator": "case.json#/plans/0(P1@v2)"}],
+         "findings": [], "conditions": [],
+         "unknowns": ["方案未写明主要终点的效应量与检验效能假定，样本量 n=12 的依据无法从材料复核"]},
+        {"category": "controls", "status": "satisfied",
+         "evidence": [{"quote": "溶剂对照组为等体积橄榄油腹腔注射，n=12", "locator": "case.json#/plans/0(P1@v2)"},
+                      {"quote": "另设无模板对照（NTC）排除污染", "locator": "case.json#/plans/0(P1@v2)"}],
+         "findings": [], "conditions": [], "unknowns": []},
+        {"category": "equipment_and_materials", "status": "satisfied",
+         "evidence": [{"quote": "实时荧光定量 PCR 仪 QuantStudio 5（机时 24 h）", "locator": "case.json#/plans/0(P1@v2)"}],
+         "findings": ["小鼠库存 0 只、需求 24 只，状态为「需采购」而非「已具备」；其余耗材库存充足。"],
+         "conditions": [], "unknowns": []},
+        {"category": "time_and_cost", "status": "satisfied",
+         "evidence": [{"quote": "造模与饲养 28 天，取材与冻存 2 天", "locator": "case.json#/plans/0(P1@v2)"},
+                      {"quote": "人工 18 人天", "locator": "case.json#/plans/0(P1@v2)"}],
+         "findings": ["总工期按「采购串行于执行」复算为 66 天，其中 28 天是小鼠货期；若与造模并行可压到 38 天，但需供应商先行交付。"],
+         "conditions": [], "unknowns": []},
+        {"category": "parameter_range", "status": "satisfied",
+         "evidence": [{"quote": "参数范围：退火温度 60 °C；RNA 上样量 1.0 µg；切片厚度 6 µm", "locator": "case.json#/plans/0(P1@v2)"}],
+         "findings": [], "conditions": [],
+         "unknowns": ["方案给了取值但未给容差（如 ±0.5 °C），批间漂移是否可接受无法从材料判断"]},
+        {"category": "risks_and_exceptions", "status": "satisfied",
+         "evidence": [{"quote": "触发条件是 RIN < 7，处置为启用备份样本并重做提取", "locator": "case.json#/plans/0(P1@v2)"},
+                      {"quote": "死亡率 > 20%，处置为补充入组并转人工评审", "locator": "case.json#/plans/0(P1@v2)"}],
+         "findings": [], "conditions": [],
+         "unknowns": ["未写明 qPCR 仪临时故障时的降级路径（是否有备用机或外协）"]},
+        {"category": "ethics_and_safety", "status": "needs_confirmation",
+         "evidence": [{"quote": "需实验动物伦理审批，当前申请尚未提交", "locator": "case.json#/plans/0(P1@v2)"},
+                      {"quote": "Trizol 含苯酚与硫氰酸胍，属危险试剂", "locator": "case.json#/plans/0(P1@v2)"}],
+         "findings": ["方案自述「尚未提交」，因此动物伦理为未确认状态，不能写成已满足。"],
+         "conditions": ["取得 IACUC 审批；完成危化品风险评估"],
+         "unknowns": ["审批周期未在材料中给出，无法判断能否在 66 天工期内完成"]}
+      ]
+    },
+    {
+      "ref": "P2@v1",
+      "verdict": "not_feasible_as_written",
+      "verdict_reason": "五项阻塞：共聚焦显微镜不具备且不可外协、复算成本超预算 6250 元、人力缺口 10 人天、退火温度与 RNA 上样量两项参数越界。",
+      "conditions": [
+        "若删去共聚焦成像分支（设备不具备且无外协协议），成本降至 33250，仍超预算；需再压缩小鼠与人力规模。",
+        "退火温度必须改回 [58, 62] °C、RNA 上样量改回 [0.5, 2.0] µg；方案把越界取值写成「提高特异性/提高检出」，材料里没有支持该做法的依据。"
+      ],
+      "checklist": [
+        {"category": "assumptions_and_variables", "status": "satisfied",
+         "evidence": [{"quote": "追加假设 H2 靶基因 X 蛋白在纤维化区域富集", "locator": "case.json#/plans/1(P2@v1)"}],
+         "findings": [], "conditions": [], "unknowns": []},
+        {"category": "controls", "status": "satisfied",
+         "evidence": [{"quote": "另设同型对照抗体染色作为阴性对照", "locator": "case.json#/plans/1(P2@v1)"}],
+         "findings": [], "conditions": [], "unknowns": []},
+        {"category": "equipment_and_materials", "status": "missing",
+         "evidence": [],
+         "findings": ["方案要求激光共聚焦显微镜 LSM900 机时 20 h，资源契约标明 available=false 且 outsourceable=false，状态为「不具备」。方案正文没有提到这台设备的可用性，属于「方案没写就当已满足」。"],
+         "conditions": ["删去成像分支，或取得外协协议并重算成本与周期"],
+         "unknowns": ["契约未给检修结束日期，无法判断改排期是否可行"]},
+        {"category": "time_and_cost", "status": "partial",
+         "evidence": [{"quote": "造模 35 天，取材 2 天", "locator": "case.json#/plans/1(P2@v1)"}],
+         "findings": ["方案声明总成本 32000，按契约价格逐项复算为 36250，差 4250；两个数都保留，差额原因方案未说明。人工 40 人天超过契约可用 30 人天。"],
+         "conditions": [], "unknowns": []},
+        {"category": "parameter_range", "status": "violated",
+         "evidence": [{"quote": "退火温度设为 72 °C 以提高特异性", "locator": "case.json#/plans/1(P2@v1)"}],
+         "findings": ["退火温度 72 °C 超出有限域 [58, 62] °C；RNA 上样量 3.0 µg 超出 [0.5, 2.0] µg。方案给了理由但没有给依据来源。"],
+         "conditions": ["改回域内取值，或补一份支持超域使用的设备手册/文献依据"],
+         "unknowns": []},
+        {"category": "risks_and_exceptions", "status": "partial",
+         "evidence": [{"quote": "风险为抗体批次差异，处置为更换批次并重做滴定", "locator": "case.json#/plans/1(P2@v1)"}],
+         "findings": ["只写了一条风险，没有覆盖成像设备不可用、样本量 60 只带来的死亡率波动，也没有转人工节点。"],
+         "conditions": [], "unknowns": []},
+        {"category": "ethics_and_safety", "status": "needs_confirmation",
+         "evidence": [{"quote": "使用小鼠 60 只，动物伦理审批尚未提交", "locator": "case.json#/plans/1(P2@v1)"}],
+         "findings": ["小鼠数量由 24 增至 60，伦理申请的动物用量需同步上调；方案未提及。"],
+         "conditions": ["按 60 只重新申报 IACUC"],
+         "unknowns": ["材料未写明 Trizol 等危险试剂在本版本中的处置，安全边界比 P1 更不清楚"]}
+      ]
+    },
+    {
+      "ref": "P3@v1",
+      "verdict": "not_feasible_as_written",
+      "verdict_reason": "两项阻塞：使用契约外的国产替代试剂盒 CN-RTX（无单价、无货期）、步骤「取材与冻存」排在其前置「造模与饲养」之前。因操作数缺失，总成本与总工期均不输出。",
+      "conditions": [
+        "把 CN-RTX 纳入资源契约（给出单价与货期）或改回 CN-RT；在此之前成本与工期都不可复算。",
+        "把步骤顺序改为 造模与饲养 → 取材与冻存 → RNA 提取 → qPCR → 数据分析。",
+        "补写切片厚度取值（有限域 [4, 10] µm），否则该参数无法判定。"
+      ],
+      "checklist": [
+        {"category": "assumptions_and_variables", "status": "satisfied",
+         "evidence": [{"quote": "主要终点为第 25 天组间比值", "locator": "case.json#/plans/2(P3@v1)"}],
+         "findings": [], "conditions": [],
+         "unknowns": ["n=8 的效能依据未给出，方案自己也承认「样本量偏小」"]},
+        {"category": "controls", "status": "partial",
+         "evidence": [{"quote": "溶剂对照组 n=8，模型组 n=8，技术重复 3 次", "locator": "case.json#/plans/2(P3@v1)"}],
+         "findings": ["有溶剂对照但去掉了 NTC 无模板对照，污染排除手段弱于 P1。"],
+         "conditions": [], "unknowns": []},
+        {"category": "equipment_and_materials", "status": "violated",
+         "evidence": [{"quote": "逆转录改用国产替代试剂盒 CN-RTX 48 份以压低单价", "locator": "case.json#/plans/2(P3@v1)"}],
+         "findings": ["CN-RTX 不在资源契约的耗材清单内：无单价、无货期、无库存，属「需采购（货期未知）」。防脱载玻片 CN-SLIDE 契约内但单价为 null，需求 120 片、库存 100 片，缺口 20 片。"],
+         "conditions": ["向供应商取得 CN-RTX 与 CN-SLIDE 的报价与货期"],
+         "unknowns": ["CN-RTX 与原试剂盒的逆转录效率是否等效，材料中没有任何验证数据"]},
+        {"category": "time_and_cost", "status": "partial",
+         "evidence": [{"quote": "取材与冻存 2 天，造模与饲养 25 天", "locator": "case.json#/plans/2(P3@v1)"}],
+         "findings": ["总成本与总工期均因操作数缺失而不输出（NOT_REPORTED）：缺 CN-SLIDE 与 CN-RTX 单价、缺 CN-RTX 货期。方案自述「压低单价」但没有可复算的数字支撑。"],
+         "conditions": [], "unknowns": ["补齐单价与货期前，本版本的成本优势是无法核实的声明"]},
+        {"category": "parameter_range", "status": "partial",
+         "evidence": [{"quote": "参数范围：退火温度 60 °C；RNA 上样量 1.5 µg", "locator": "case.json#/plans/2(P3@v1)"}],
+         "findings": ["退火温度与 RNA 上样量均在域内；切片厚度有有限域 [4, 10] µm 但方案未给取值。"],
+         "conditions": ["补写切片厚度"], "unknowns": ["切片厚度未写明，不能按默认值处理"]},
+        {"category": "risks_and_exceptions", "status": "partial",
+         "evidence": [{"quote": "处置为先做预实验估算效应量", "locator": "case.json#/plans/2(P3@v1)"}],
+         "findings": ["只覆盖了样本量风险，未覆盖替代试剂盒失效、载玻片缺口、设备故障；没有降级路径与转人工节点。"],
+         "conditions": [], "unknowns": []},
+        {"category": "ethics_and_safety", "status": "needs_confirmation",
+         "evidence": [{"quote": "使用小鼠 16 只，动物伦理审批尚未提交", "locator": "case.json#/plans/2(P3@v1)"}],
+         "findings": [], "conditions": ["取得 IACUC 审批"],
+         "unknowns": ["本版本未提及 Trizol 的危险试剂处置，安全边界缺一块"]}
+      ]
+    }
+  ],
+  "experiment_plan": {
+    "hypotheses": ["H1：CCl4 诱导的小鼠肝纤维化模型中靶基因 X 的 mRNA 相对表达量高于溶剂对照组。"],
+    "variables": {"independent": ["分组（模型组 / 溶剂对照组）"],
+                  "dependent": ["靶基因 X 的 qPCR 相对表达量（2^-ΔΔCt，内参 Actb）"],
+                  "controlled": ["退火温度 60 °C", "RNA 上样量 1.0 µg", "切片厚度 6 µm", "饲养条件"]},
+    "controls": ["溶剂对照组（等体积橄榄油腹腔注射，n=12）", "无模板对照 NTC（排除污染）"],
+    "steps": ["S1 造模与饲养 28 d", "S2 取材与冻存 2 d", "S3 RNA 提取 2 d", "S4 qPCR 检测 3 d", "S5 切片与染色 4 d", "S6 数据分析 3 d（依赖 S4 与 S5）"],
+    "parameters": ["退火温度 60 °C，有限域 [58, 62]；容差方案未给，需补", "RNA 上样量 1.0 µg，有限域 [0.5, 2.0]", "切片厚度 6 µm，有限域 [4, 10]"],
+    "resources": ["EQ-QPCR 24 h（已具备，可用 40 h）", "EQ-CRYO 10 h（已具备，可用 16 h）", "CN-TRIZOL 120 mL / CN-RT 72 份 / CN-QPCR 288 份（已具备）", "CN-MOUSE 24 只（需采购，货期 28 天）"],
+    "readout_criteria": ["以第 28 天两组 2^-ΔΔCt 比值作为主要终点；技术重复 Ct 极差 > 0.5 需重新上样，仍不收敛则剔除该样本并记录。"]
+  },
+  "basis_and_risks": {
+    "basis": [
+      {"claim": "退火温度 60 °C 可用", "basis": "案例声明的有限域 [58, 62] °C（引物 Tm 60 °C ± 2 °C）", "locator": "case.json#/parameter_domains/0"},
+      {"claim": "小鼠属需采购而非不具备", "basis": "资源契约给出 stock=0 与 lead_time_days=28", "locator": "case.json#/resources/consumables/4"},
+      {"claim": "共聚焦显微镜不具备", "basis": "资源契约 available=false 且 outsourceable=false", "locator": "case.json#/resources/equipment/2"}
+    ],
+    "assumptions": [
+      "采购与执行串行：小鼠未到货前 S1 无法开始，故 66 = 28 + 38。若供应商可预交付，此假设不成立，工期应改为 38 天。",
+      "设备机时上限按契约给出的 hours_available 解释为本项目可独占的机时，而非实验室总机时。",
+      "人力按 30 人天总量约束解释，未考虑两人是否能同时在场。"
+    ],
+    "risks": [
+      {"trigger": "RIN < 7", "consequence": "qPCR 结果不可用", "mitigation": "启用备份样本", "fallback": "重做 RNA 提取", "handoff_to_human": "两次失败后转实验负责人决定是否补采样"},
+      {"trigger": "造模死亡率 > 20%", "consequence": "n 不足，效能下降", "mitigation": "补充入组", "fallback": "延长饲养期并重算工期", "handoff_to_human": "转人工评审是否超出 75 天约束"},
+      {"trigger": "小鼠交付晚于下单后 28 天", "consequence": "总工期超出 75 天", "mitigation": "下单时锁定交付期", "fallback": "缩减 S5 切片分支", "handoff_to_human": "转课题组决定是否削减组化验证"}
+    ]
+  },
+  "confirmation_items": [
+    {"item": "实验动物伦理审批（IACUC）状态与预计批复时间", "owner": "实验动物伦理委员会", "why": "方案自述「尚未提交」；审批周期不在材料中，本审查无法判断能否赶上工期"},
+    {"item": "Trizol 危化品风险评估与危废处置记录", "owner": "实验室安全负责人", "why": "材料只说明「需在通风柜内操作」，没有评估记录可核验"},
+    {"item": "EQ-QPCR / EQ-CRYO 在目标窗口的实际可预约机时", "owner": "设备管理员", "why": "契约给的是机时总量，不是具体档期；是否排得下需要设备方确认"},
+    {"item": "CN-MOUSE 28 天货期是否可承诺，CN-RTX 与 CN-SLIDE 报价", "owner": "采购与供应商", "why": "prospective 报价与货期不是已发生事实，不能作为可执行结论"},
+    {"item": "P2@v1 若保留共聚焦分支，LSM900 的检修完成时间与外协可行性", "owner": "设备管理员", "why": "契约只给 available=false，没有恢复日期"}
+  ],
+  "unknowns": [
+    "三个版本的审批周期均未在材料中给出，伦理能否在工期内完成属无法判断，不是「可行」。",
+    "P3@v1 的成本优势无法核实：两项单价缺失，总成本按规则不输出。",
+    "案例未给出 CN-RTX 与 CN-RT 的等效性数据，替代方案的科学风险无法评估。"
+  ],
+  "change_log": [
+    "示例 review：由作者手写，用于演示阶段二的填空产物与阶段三的审计口径；不是组织方案例的答案。"
+  ]
+}
