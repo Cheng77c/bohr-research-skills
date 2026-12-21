@@ -47,6 +47,8 @@ hardcoded install path).
 from __future__ import annotations
 
 import argparse
+import math
+from decimal import Decimal
 import hashlib
 import json
 import os
@@ -59,7 +61,10 @@ import sys
 # only UTF-8 text files.
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from manuscript import norm_for_match, locate_quote, quote_hash  # noqa: E402
+from pathlib import Path
+from statcheck import _stat_envelope, t_sf, norm_sf, chi2_sf, f_sf  # noqa: E402
+from manuscript import norm_for_match, locate_quote, quote_hash, _has_cjk  # noqa: E402
+from contract_utils import parse_contract, verify_seal  # noqa: E402
 
 TOOL_VERSION = "1.0.0"
 
@@ -214,35 +219,88 @@ def load_json(path, rep, label):
 
 
 def contract_fields(case):
-    """Pull the required output field names out of whatever shape the case
-    uses. Cases differ: required_fields list, a dict of field->spec, or a
-    bare dict of field->value."""
-    if not isinstance(case, dict):
-        return [], "no case.json supplied"
-    oc = case.get("output_contract")
-    if oc is None:
-        for k in ("outputs", "result_contract", "deliverables"):
-            if k in case:
-                oc = case[k]
-                break
-    if oc is None:
-        return [], "case.json declares no output_contract"
-    if isinstance(oc, list):
-        return [str(x) for x in oc], "output_contract (list)"
-    if isinstance(oc, dict):
-        if isinstance(oc.get("required_fields"), list):
-            return ([str(x) for x in oc["required_fields"]],
-                    "output_contract.required_fields")
-        keys = [k for k, spec in oc.items() if k not in ("descriptions", "notes", "schema")
-                and not (isinstance(spec, dict) and spec.get("required") is False)]
-        return keys, "output_contract (dict keys)"
-    return [], f"unrecognised output_contract type {type(oc).__name__}"
+    """Pull the required output field names out of whatever shape the case uses."""
+    parsed = parse_contract(case, default_fields=())
+    if parsed["source"] in ("no_case_supplied", "default_fallback", "default_fallback_empty_fallback"):
+        msg = "no case.json supplied" if parsed["source"] == "no_case_supplied" else "case.json declares no output_contract"
+        return [], msg
+    return parsed["fields"], parsed["source"]
 
 
 def looks_like_path(v):
     return (isinstance(v, str) and len(v) < 400 and "\n" not in v
             and re.search(r"\.(json|csv|md|txt|tsv|html|pdf|png|docx|xlsx|"
                           r"pptx|yaml|yml)$", v.strip(), re.I))
+
+
+_P_ENDPOINT = r"((?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d{1,3})?)"
+_P_BAND = re.compile(
+    r"(?:\bimplied\s+p\s+lies\s+in|\bp[_ -]envelope\s*[:=]|复算\s*p\s*值区间为)"
+    r"\s*\[\s*" + _P_ENDPOINT + r"\s*[,，]\s*" + _P_ENDPOINT + r"\s*\]", re.I)
+
+
+def check_p_band(rec, detail, where, rep):
+    """Recompute statcheck p-value intervals (t, z, chi2, F) without running saved commands."""
+    if not isinstance(rec, dict):
+        return
+    check = rec.get("check")
+    if check not in ("p-from-t", "p-from-z", "p-from-chi2", "p-from-f"):
+        return
+    try:
+        inputs = rec["inputs"]
+        values = rec["computed"]["p_envelope"]
+        if not isinstance(values, list) or len(values) != 2:
+            raise ValueError
+        if check == "p-from-t":
+            tails = inputs["tails"]
+            if (tails not in (1, 2)
+                    or not all(math.isfinite(float(inputs[k])) for k in ("t", "df"))
+                    or float(inputs["df"]) <= 0):
+                raise ValueError
+            _, lo, hi = _stat_envelope(t_sf, str(inputs["t"]), [str(inputs["df"])])
+            expected = [tails * lo, tails * hi]
+        elif check == "p-from-z":
+            tails = inputs["tails"]
+            if tails not in (1, 2) or not math.isfinite(float(inputs["z"])):
+                raise ValueError
+            _, lo, hi = _stat_envelope(norm_sf, str(inputs["z"]), [])
+            expected = [tails * lo, tails * hi]
+        elif check == "p-from-chi2":
+            c_val = float(inputs["chi2"])
+            df_val = float(inputs["df"])
+            if not (math.isfinite(c_val) and math.isfinite(df_val)) or c_val < 0 or df_val <= 0:
+                raise ValueError
+            _, lo, hi = _stat_envelope(chi2_sf, str(inputs["chi2"]), [str(inputs["df"])])
+            expected = [lo, hi]
+        else:  # p-from-f
+            f_key = "F" if "F" in inputs else "f"
+            f_val = float(inputs[f_key])
+            d1_val = float(inputs["df1"])
+            d2_val = float(inputs["df2"])
+            if (not all(math.isfinite(v) for v in (f_val, d1_val, d2_val))
+                    or f_val < 0 or d1_val <= 0 or d2_val <= 0):
+                raise ValueError
+            _, lo, hi = _stat_envelope(
+                f_sf, str(inputs[f_key]), [str(inputs["df1"]), str(inputs["df2"])]
+            )
+            expected = [lo, hi]
+        if not all(math.isclose(float(x), y, rel_tol=1e-9, abs_tol=1e-14)
+                   for x, y in zip(values, expected)):
+            rep.fix("E8", where, f"Stored p_envelope disagrees with {check} inputs. Rerun statcheck.")
+    except (KeyError, ValueError, TypeError, ArithmeticError):
+        rep.fix("E8", where, f"Invalid {check} record. Supply valid inputs and p_envelope.")
+        return
+    for match in _P_BAND.finditer(str(detail)):
+        displayed = [Decimal(x) for x in match.groups()]
+        if (not 0 <= displayed[0] <= displayed[1] <= 1 or any(
+                abs(x - Decimal(str(y))) > Decimal(5).scaleb(x.as_tuple().exponent - 1)
+                for x, y in zip(displayed, expected))):
+            rep.fix("E8", where, "Printed p interval disagrees with recomputation at displayed precision.")
+
+
+def check_t_band(rec, detail, where, rep):
+    """Backward-compatible wrapper for check_p_band."""
+    return check_p_band(rec, detail, where, rep)
 
 
 def verify(result, index, case, result_path, rep):
@@ -400,7 +458,7 @@ def verify(result, index, case, result_path, rep):
             rep.disclose("W0", f"{w}.locator.quote",
                          "no manuscript index was supplied, so this quote "
                          "could not be verified against the source")
-        elif len(norm_for_match(quote)) < 12:
+        elif len(norm_for_match(quote)) < (6 if _has_cjk(quote) else 12):
             quote_short += 1
             rep.disclose("W6", f"{w}.locator.quote",
                          f"quote {quote!r} is too short to verify uniquely; "
@@ -544,6 +602,7 @@ def verify(result, index, case, result_path, rep):
         rec = basis.get("tool_record")
         rec_nums = []
         if isinstance(rec, dict):
+            check_t_band(rec, basis.get("detail"), w, rep)
             # an inline statcheck record: self-contained and still checkable
             rec_nums = numbers_in_pool(
                 json.dumps(rec, ensure_ascii=False))
@@ -593,6 +652,7 @@ def verify(result, index, case, result_path, rep):
                         blob = json.load(open(picked, encoding="utf-8"))
                         rec_nums = numbers_in_pool(
                             json.dumps(blob, ensure_ascii=False))
+                        check_t_band(blob, basis.get("detail"), w, rep)
                         v = blob.get("verdict")
                         if v == "cannot-evaluate" and a == "author_did_wrong":
                             rep.fix("E8", f"{w}",
@@ -740,6 +800,14 @@ def verify(result, index, case, result_path, rep):
                 "(manuscript.py build prints them) so the review is bound to "
                 "a specific manuscript version.")
 
+    # ---------------- artifact SHA-256 seal check (when present)
+    seal_res = verify_seal(Path(result_path), Path(outdir))
+    rep.stats["seal_status"] = seal_res["status"]
+    if seal_res["status"] == "E_SEAL_BROKEN":
+        rep.fix("E_SEAL_BROKEN", "result.json.verification.verified_artifact_sha256",
+                f"artifact bytes drifted after sealing: {seal_res.get('drift') or seal_res.get('reason')}. "
+                f"Re-run attach_meta.py and verify_review.py after editing artifacts.")
+
     # ---------------- disclosure-tier observations
     if findings:
         worst = sev_counts.get("critical", 0) + sev_counts.get("major", 0)
@@ -787,21 +855,40 @@ def verify(result, index, case, result_path, rep):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="verify_review.py",
-                                 description=__doc__.split("\n")[0])
-    ap.add_argument("--result", required=True)
-    ap.add_argument("--index", help="work/index.json from manuscript.py build")
-    ap.add_argument("--case", help="/input/case.json")
-    ap.add_argument("--save", help="where to write the verdict JSON")
-    ap.add_argument("--quiet", action="store_true")
-    args = ap.parse_args(argv)
+    try:
+        ap = argparse.ArgumentParser(prog="verify_review.py",
+                                     description=__doc__.split("\n")[0])
+        ap.add_argument("--result", required=True)
+        ap.add_argument("--index", help="work/index.json from manuscript.py build")
+        ap.add_argument("--case", help="/input/case.json")
+        ap.add_argument("--save", help="where to write the verdict JSON")
+        ap.add_argument("--quiet", action="store_true")
+        args = ap.parse_args(argv)
+    except SystemExit as exc:
+        if exc.code == 0:
+            return 0
+        print(json.dumps({
+            "tool": "verify_review.py", "verdict": "BLOCKED",
+            "must_fix_count": 1, "must_disclose_count": 0,
+            "must_fix": [{"code": "E0", "where": "cli",
+                          "repair": "invalid CLI arguments; pass --result <path>"}],
+            "must_disclose": [], "measurements": {}}, ensure_ascii=False, indent=2))
+        return 0
 
     rep = Report()
     result = load_json(args.result, rep, "result.json")
     index = load_json(args.index, rep, "index.json") if args.index else None
     case = load_json(args.case, rep, "case.json") if args.case else None
-    if isinstance(result, dict):
-        verify(result, index, case, args.result, rep)
+    if result is not None and not isinstance(result, dict):
+        rep.fix("E0", "result.json",
+                f"result.json must be a JSON object, got {type(result).__name__}")
+    elif isinstance(result, dict):
+        try:
+            verify(result, index, case, args.result, rep)
+        except Exception as exc:
+            rep.fix("E0", "verify_review.py",
+                    f"verification encountered unexpected error ({type(exc).__name__}: {exc}); "
+                    f"inspect result.json structure and rerun")
 
     verdict = ("BLOCKED" if not isinstance(result, dict)
                else "MUST-FIX" if rep.must_fix

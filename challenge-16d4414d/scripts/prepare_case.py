@@ -933,7 +933,11 @@ def main() -> int:
     case: dict = {}
     if case_path.is_file():
         try:
-            case = json.loads(case_path.read_text(encoding="utf-8"))
+            parsed_case = json.loads(case_path.read_text(encoding="utf-8"))
+            if isinstance(parsed_case, dict):
+                case = parsed_case
+            else:
+                env["notes"].append(f"case file JSON root is {type(parsed_case).__name__}, expected object")
         except Exception as e:                 # noqa: BLE001 - reported below
             # a malformed case file is a documented exception scenario; the
             # run continues far enough to write an honest unable-to-judge.
@@ -942,17 +946,26 @@ def main() -> int:
         env["notes"].append(f"case file not found at {case_path}")
 
     case_id = case.get("case_id") or case.get("id") or case.get("caseId")
-    contract = case.get("output_contract") or case.get("outputContract") or {}
-    if isinstance(contract, dict) and isinstance(contract.get("required_fields"), list):
-        contract = contract["required_fields"]
-    if isinstance(contract, list):
-        contract = {k: "unspecified" for k in contract if isinstance(k, str) and k}
-    elif isinstance(contract, dict):
-        contract = {k: (v.get("type") if isinstance(v, dict) else v)
-                    for k, v in contract.items()
-                    if not isinstance(v, dict) or v.get("required") is not False}
-    if not isinstance(contract, dict):
-        contract = {}
+    raw_contract = case.get("output_contract")
+    if raw_contract is None:
+        raw_contract = case.get("outputContract")
+    contract: dict = {}
+    if isinstance(raw_contract, dict) and isinstance(raw_contract.get("required_fields"), list):
+        for item in raw_contract["required_fields"]:
+            if isinstance(item, str) and item.strip():
+                contract[item.strip()] = "unspecified"
+            elif isinstance(item, dict) and item.get("name"):
+                contract[str(item["name"]).strip()] = item.get("type") or "unspecified"
+    elif isinstance(raw_contract, list):
+        contract = {str(k).strip(): "unspecified" for k in raw_contract
+                    if isinstance(k, (str, int, float)) and str(k).strip()}
+    elif isinstance(raw_contract, dict):
+        contract = {str(k): (v.get("type") if isinstance(v, dict) else v)
+                    for k, v in raw_contract.items()
+                    if (k not in ("files", "notes", "description", "version", "schema")
+                        or not isinstance(v, (dict, str))
+                        or (k == "files" and not isinstance(v, dict)))
+                    and (not isinstance(v, dict) or v.get("required") is not False)}
 
     disc = discover_manuscript(case, case_path.parent if case_path.parent.exists()
                                else Path("."), env)

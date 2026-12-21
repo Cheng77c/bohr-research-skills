@@ -234,8 +234,13 @@ def record(check, inputs, computed, reported, verdict, method,
 
 def emit(rec, args):
     rec["locator"] = getattr(args, "locator", None)
+    if getattr(args, "_capture", None) is not None:
+        args._capture.append(rec)
+        return 0
     text = json.dumps(rec, ensure_ascii=False, indent=2)
     if getattr(args, "save", None):
+        import os
+        os.makedirs(os.path.dirname(os.path.abspath(args.save)), exist_ok=True)
         with open(args.save, "w", encoding="utf-8") as fh:
             fh.write(text + "\n")
     print(text)
@@ -1228,6 +1233,261 @@ def cmd_n_two_props(args):
 
 
 # --------------------------------------------------------------------------
+# Batch recomputation (1 CLI call for many claims + rule folding)
+# --------------------------------------------------------------------------
+
+def _claim_to_argv(claim: dict) -> list[str]:
+    check = str(claim.get("check") or claim.get("cmd") or "").strip()
+    if not check:
+        raise ValueError("missing 'check' field in claim")
+    argv = [check]
+    for k, v in claim.items():
+        if k in ("id", "check", "cmd", "save", "note") or v is None:
+            continue
+        flag = "--" + str(k).replace("_", "-")
+        if isinstance(v, bool):
+            if v:
+                argv.append(flag)
+        elif isinstance(v, list):
+            if v:
+                argv.append(flag)
+                argv.extend(str(x) for x in v)
+        else:
+            argv.extend([flag, str(v)])
+    return argv
+
+
+def _finding_fragment(claim_id: str, rec: dict) -> dict:
+    verdict = rec.get("verdict", "cannot-evaluate")
+    check = rec.get("check", "unknown")
+    locator = rec.get("locator")
+    if verdict == "consistent":
+        return {
+            "id": claim_id,
+            "bucket": "passed_checks",
+            "check": check,
+            "verdict": verdict,
+            "locator": locator,
+            "summary": f"{check} consistent",
+        }
+    if verdict in ("inconsistent", "impossible"):
+        return {
+            "id": claim_id,
+            "bucket": "findings",
+            "check": check,
+            "verdict": verdict,
+            "defect_class": "factual_error",
+            "assertion": "author_did_wrong",
+            "suggested_severity": "critical" if verdict == "impossible" else "major",
+            "locator": locator,
+            "notes": (rec.get("notes") or [])[:2],
+        }
+    return {
+        "id": claim_id,
+        "bucket": "pending_review",
+        "check": check,
+        "verdict": verdict,
+        "defect_class": "insufficient_evidence",
+        "assertion": "cannot_determine",
+        "locator": locator,
+        "notes": (rec.get("notes") or [])[:2],
+    }
+
+
+def cmd_batch(args):
+    import os
+    raw_text = None
+    if args.json:
+        raw_text = args.json
+    elif args.input == "-":
+        raw_text = sys.stdin.read()
+    elif args.input:
+        if not os.path.isfile(args.input):
+            return emit({
+                "tool": "statcheck.py", "tool_version": "1.0.0",
+                "check": "batch", "verdict": "cannot-evaluate",
+                "status": "input_missing",
+                "error": f"batch input file not found: {args.input}",
+                "summary": {"total": 0, "by_verdict": {}, "by_check": {}, "errors": 1},
+                "records": [], "findings_fragments": [], "suppressed_same_rule": [],
+            }, args)
+        with open(args.input, encoding="utf-8") as fh:
+            raw_text = fh.read()
+    else:
+        return emit({
+            "tool": "statcheck.py", "tool_version": "1.0.0",
+            "check": "batch", "verdict": "cannot-evaluate",
+            "status": "input_missing",
+            "error": "supply --input <file.json> (or '-' for stdin) or --json '<json>'",
+            "summary": {"total": 0, "by_verdict": {}, "by_check": {}, "errors": 1},
+            "records": [], "findings_fragments": [], "suppressed_same_rule": [],
+        }, args)
+
+    if not raw_text or not raw_text.strip():
+        return emit({
+            "tool": "statcheck.py", "tool_version": "1.0.0",
+            "check": "batch", "verdict": "cannot-evaluate",
+            "status": "input_empty",
+            "error": "batch input is empty",
+            "summary": {"total": 0, "by_verdict": {}, "by_check": {}, "errors": 1},
+            "records": [], "findings_fragments": [], "suppressed_same_rule": [],
+        }, args)
+
+    try:
+        loaded = json.loads(raw_text)
+    except ValueError as exc:
+        return emit({
+            "tool": "statcheck.py", "tool_version": "1.0.0",
+            "check": "batch", "verdict": "cannot-evaluate",
+            "status": "input_corrupt",
+            "error": f"invalid JSON in batch input: {exc}",
+            "summary": {"total": 0, "by_verdict": {}, "by_check": {}, "errors": 1},
+            "records": [], "findings_fragments": [], "suppressed_same_rule": [],
+        }, args)
+
+    if isinstance(loaded, dict):
+        claims = loaded.get("claims") if isinstance(loaded.get("claims"), list) else (
+            loaded.get("items") if isinstance(loaded.get("items"), list) else None
+        )
+    elif isinstance(loaded, list):
+        claims = loaded
+    else:
+        claims = None
+
+    if claims is None:
+        return emit({
+            "tool": "statcheck.py", "tool_version": "1.0.0",
+            "check": "batch", "verdict": "cannot-evaluate",
+            "status": "input_invalid_shape",
+            "error": "batch JSON must be a list of claims or an object with 'claims'/'items' list",
+            "summary": {"total": 0, "by_verdict": {}, "by_check": {}, "errors": 1},
+            "records": [], "findings_fragments": [], "suppressed_same_rule": [],
+        }, args)
+
+    parser = build_parser()
+    max_ex = max(1, int(args.max_examples))
+    if args.save_dir:
+        os.makedirs(args.save_dir, exist_ok=True)
+
+    records = []
+    by_verdict: dict[str, int] = {}
+    by_check: dict[str, int] = {}
+    rule_buckets: dict[str, list[dict]] = {}
+    errors = 0
+
+    for i, claim in enumerate(claims):
+        cid = str(claim.get("id") if isinstance(claim, dict) and claim.get("id") else f"C{i + 1:02d}")
+        if not isinstance(claim, dict):
+            rec = {
+                "tool": "statcheck.py", "tool_version": "1.0.0",
+                "id": cid, "check": "unknown", "verdict": "cannot-evaluate",
+                "error": "claim must be a JSON object", "notes": ["skipped non-object claim"],
+            }
+            errors += 1
+        elif str(claim.get("check") or claim.get("cmd") or "") == "batch":
+            rec = {
+                "tool": "statcheck.py", "tool_version": "1.0.0",
+                "id": cid, "check": "batch", "verdict": "cannot-evaluate",
+                "error": "nested batch is not allowed", "notes": [],
+            }
+            errors += 1
+        else:
+            try:
+                argv = _claim_to_argv(claim)
+                sub_args = parser.parse_args(argv)
+                capture: list[dict] = []
+                sub_args._capture = capture
+                sub_args.func(sub_args)
+                rec = capture[0] if capture else {
+                    "tool": "statcheck.py", "tool_version": "1.0.0",
+                    "check": sub_args.cmd, "verdict": "cannot-evaluate",
+                    "error": "subcommand emitted no record",
+                }
+            except (Exception, SystemExit) as exc:
+                rec = {
+                    "tool": "statcheck.py", "tool_version": "1.0.0",
+                    "check": str(claim.get("check") or "unknown"),
+                    "inputs": {k: v for k, v in claim.items() if k not in ("id", "check", "cmd")},
+                    "computed": {}, "reported": {},
+                    "verdict": "cannot-evaluate",
+                    "locator": claim.get("locator"),
+                    "error": f"{type(exc).__name__}: {exc}",
+                    "notes": ["claim could not be evaluated; record as needs_confirmation"],
+                }
+                errors += 1
+            rec["id"] = cid
+        if args.save_dir:
+            safe_id = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in cid)
+            rec_path = os.path.join(args.save_dir, f"{safe_id}.json")
+            with open(rec_path, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec, ensure_ascii=False, indent=2) + "\n")
+            rec["saved_to"] = rec_path
+        records.append(rec)
+        v = rec.get("verdict", "cannot-evaluate")
+        chk = rec.get("check", "unknown")
+        by_verdict[v] = by_verdict.get(v, 0) + 1
+        by_check[chk] = by_check.get(chk, 0) + 1
+        rule_key = f"{chk}:{v}"
+        rule_buckets.setdefault(rule_key, []).append(_finding_fragment(cid, rec))
+
+    folded_fragments = []
+    suppressed_same_rule = []
+    for rule_key, frags in rule_buckets.items():
+        chk, v = rule_key.split(":", 1)
+        shown = frags[:max_ex]
+        rest = frags[max_ex:]
+        folded_fragments.extend(shown)
+        if rest:
+            suppressed_same_rule.append({
+                "rule": rule_key,
+                "check": chk,
+                "verdict": v,
+                "total": len(frags),
+                "shown_count": len(shown),
+                "shown_ids": [x["id"] for x in shown],
+                "suppressed_count": len(rest),
+                "suppressed_ids": [x["id"] for x in rest],
+            })
+
+    overall = (
+        "cannot-evaluate" if not records
+        else "impossible" if by_verdict.get("impossible", 0) > 0
+        else "inconsistent" if by_verdict.get("inconsistent", 0) > 0
+        else "cannot-evaluate" if by_verdict.get("cannot-evaluate", 0) == len(records)
+        else "consistent"
+    )
+    out = {
+        "tool": "statcheck.py",
+        "tool_version": "1.0.0",
+        "check": "batch",
+        "verdict": overall,
+        "status": "ok" if errors == 0 else "partial",
+        "summary": {
+            "total": len(records),
+            "by_verdict": by_verdict,
+            "by_check": by_check,
+            "rules_folded": len(suppressed_same_rule),
+            "errors": errors,
+        },
+        "findings_fragments": folded_fragments,
+        "suppressed_same_rule": suppressed_same_rule,
+        "records": records,
+    }
+    text = json.dumps(out, ensure_ascii=False, indent=2)
+    if args.save:
+        os.makedirs(os.path.dirname(os.path.abspath(args.save)), exist_ok=True)
+        with open(args.save, "w", encoding="utf-8") as fh:
+            fh.write(text + "\n")
+    if args.compact and args.save:
+        slim = {k: v for k, v in out.items() if k != "records"}
+        slim["saved_to"] = args.save
+        print(json.dumps(slim, ensure_ascii=False, indent=2))
+    else:
+        print(text)
+    return 0
+
+
+# --------------------------------------------------------------------------
 # CLI
 # --------------------------------------------------------------------------
 
@@ -1368,11 +1628,33 @@ def build_parser():
     s.add_argument("--power", type=float, default=0.80)
     s.add_argument("--tails", type=int, default=2, choices=[1, 2])
     s.set_defaults(func=cmd_n_two_props)
+
+    s = sub.add_parser("batch", help="recompute a JSON batch of claims in one call")
+    s.add_argument("--input", help="path to JSON batch file, or '-' for stdin")
+    s.add_argument("--json", help="inline JSON string of claims")
+    s.add_argument("--save", help="write full batch JSON output to this path")
+    s.add_argument("--save-dir", dest="save_dir", help="also save per-claim records into this directory")
+    s.add_argument("--max-examples", dest="max_examples", type=int, default=3,
+                   help="max representative fragments kept per repeated (check, verdict) rule")
+    s.add_argument("--compact", action="store_true",
+                   help="omit full records array from stdout when --save is set")
+    s.set_defaults(func=cmd_batch)
     return p
 
 
 def main(argv=None):
-    args = build_parser().parse_args(argv)
+    try:
+        args = build_parser().parse_args(argv)
+    except SystemExit as exc:
+        if exc.code == 0:
+            return 0
+        print(json.dumps({
+            "tool": "statcheck.py", "check": "cli",
+            "verdict": "cannot-evaluate",
+            "error": "invalid CLI arguments; use --help for usage",
+            "notes": ["check subcommand name and required flags"]},
+            ensure_ascii=False, indent=2))
+        return 0
     try:
         return args.func(args)
     except Exception as exc:  # never crash a review run

@@ -31,9 +31,19 @@ import shutil
 import sys
 import time
 
+sys.dont_write_bytecode = True
+
 SKILL_DIR = os.environ.get("SKILL_DIR") or os.path.dirname(
     os.path.dirname(os.path.abspath(__file__))
 )
+_SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+try:
+    from contract_utils import parse_contract  # noqa: E402
+except ImportError:
+    parse_contract = None
 
 # Documented fallback used only when no output_contract can be read from the
 # case. Mirrors templates/plan_skeleton.json and is reported as a fallback.
@@ -231,7 +241,47 @@ def probe_env(work, out):
 
 
 def contract_keys(case):
+    if not isinstance(case, dict):
+        return FALLBACK_OUTPUT_CONTRACT, "fallback"
     oc = case.get("output_contract")
+    if oc is None or oc == {} or oc == []:
+        return FALLBACK_OUTPUT_CONTRACT, "fallback"
+    if isinstance(oc, dict) and not isinstance(oc.get("required_fields"), list):
+        norm = {}
+        for key, spec in oc.items():
+            if not isinstance(key, str) or not key or key.startswith("_"):
+                continue
+            if isinstance(spec, dict) and spec.get("type") == "path":
+                norm[key] = spec
+            elif isinstance(spec, str) and spec.strip():
+                vs = spec.strip()
+                if "/" in vs or vs.lower().endswith(
+                    (".json", ".md", ".txt", ".csv", ".tsv", ".png", ".svg", ".pdf")
+                ):
+                    norm[key] = {"type": "path", "required": True, "value": vs}
+                else:
+                    norm[key] = {"type": "string", "required": True}
+            elif isinstance(spec, dict):
+                pv = spec.get("path") or spec.get("filename") or spec.get("file")
+                if isinstance(pv, str) and pv.strip():
+                    norm[key] = {
+                        "type": "path",
+                        "required": spec.get("required", True),
+                        "value": pv.strip(),
+                    }
+                else:
+                    norm[key] = spec
+            else:
+                norm[key] = {}
+        return (norm, "case") if norm else (FALLBACK_OUTPUT_CONTRACT, "fallback")
+    if parse_contract is not None:
+        parsed = parse_contract(case, default_fields=tuple(FALLBACK_OUTPUT_CONTRACT.keys()))
+        if parsed["source"].endswith("fallback"):
+            return FALLBACK_OUTPUT_CONTRACT, "fallback"
+        norm = {key: FALLBACK_OUTPUT_CONTRACT.get(key, {}) for key in parsed["fields"]}
+        for key, target in parsed["file_targets"].items():
+            norm[key] = {"type": "path", "required": True, "value": target}
+        return (norm, "case") if norm else (FALLBACK_OUTPUT_CONTRACT, "fallback")
     if isinstance(oc, dict) and isinstance(oc.get("required_fields"), list):
         oc = oc["required_fields"]
     if isinstance(oc, list):
@@ -495,4 +545,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        print(json.dumps({"stage": "preflight", "status": "failed",
+                          "error": "%s: %s" % (exc.__class__.__name__, exc)},
+                         ensure_ascii=False))
+        sys.exit(0)

@@ -1,7 +1,7 @@
 # `result.json` field contract
 
-Version `1.0.0`. Written by `scripts/review_plan.py` (both `scan` and `audit`).
-A complete real instance is `examples/minimal/result.illustrative.json`.
+Version `1.1.0`. Written by `scripts/review_plan.py` (both `scan` and `audit`).
+A compact schema excerpt is `examples/minimal/result.illustrative.json`.
 
 When the case declares its own `output_contract`, every field it names is
 present at the top level: either filled from the review, or `null` with the

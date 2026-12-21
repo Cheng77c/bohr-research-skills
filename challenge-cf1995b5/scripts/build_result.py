@@ -26,10 +26,13 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import re
 import sys
 import time
+from pathlib import Path
 
 # Importing a sibling module must not leave a __pycache__ inside the package.
 sys.dont_write_bytecode = True
@@ -38,6 +41,11 @@ SKILL_DIR = os.environ.get("SKILL_DIR") or os.path.dirname(
     os.path.dirname(os.path.abspath(__file__))
 )
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+try:
+    from contract_utils import seal_artifacts  # noqa: E402
+except ImportError:
+    seal_artifacts = None
 
 try:
     from check_plan import run_checks, load_any  # noqa: E402
@@ -245,12 +253,114 @@ def derive_status(report, plan):
     return "complete"
 
 
+def _norm_ws_bt(text):
+    s = re.sub(r"\s+", " ", text.replace("`", "")).strip()
+    return re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])", "", s)
+
+
+def _quote_in_source(quote, raw_text):
+    if quote in raw_text:
+        return True, "exact"
+    nq = _norm_ws_bt(quote)
+    nt = _norm_ws_bt(raw_text)
+    if nq and nq in nt:
+        return True, "ws_normalized"
+    if "..." in quote or "…" in quote:
+        segs = [_norm_ws_bt(s) for s in re.split(r"\.{3}|…", quote)]
+        segs = [s for s in segs if s]
+        if segs and all(len(s) >= 4 for s in segs):
+            pos = 0
+            for seg in segs:
+                found = nt.find(seg, pos)
+                if found < 0:
+                    return False, "not_found_in_source"
+                pos = found + len(seg)
+            return True, "ellipsis_segments"
+    return False, "not_found_in_source"
+
+
+def verify_evidence_quotes(evidence, input_root):
+    """Verify evidence[].quote verbatim against readable source files."""
+    summary = {"total": 0, "verified": 0, "unverified": 0,
+               "source_unavailable": 0, "no_quote": 0}
+    if not isinstance(evidence, list):
+        return [], summary
+    root = os.path.realpath(input_root) if input_root else ""
+    cache = {}
+    out = []
+    for entry in evidence:
+        if not isinstance(entry, dict):
+            out.append(entry)
+            continue
+        item = dict(entry)
+        summary["total"] += 1
+        quote = item.get("quote")
+        if (not isinstance(quote, str) or not quote.strip()
+                or quote.strip() in ("—", "-", "N/A", "none")):
+            item["quote_verified"] = None
+            item["quote_match"] = "no_quote"
+            summary["no_quote"] += 1
+            out.append(item)
+            continue
+        locator = str(item.get("locator") or "").strip()
+        rel_file = locator.split("#", 1)[0].split("+", 1)[0].strip()
+        raw_text = None
+        if root and os.path.isdir(root) and rel_file and not rel_file.startswith(("本方案", "<")):
+            cand = os.path.realpath(os.path.join(root, rel_file))
+            if os.path.commonpath([root, cand]) != root or not os.path.isfile(cand):
+                bn = os.path.basename(rel_file)
+                alt = os.path.realpath(os.path.join(root, bn)) if bn else ""
+                cand = (alt if (alt and os.path.commonpath([root, alt]) == root
+                                and os.path.isfile(alt)) else "")
+            if cand:
+                if cand not in cache:
+                    try:
+                        with open(cand, "r", encoding="utf-8") as fh:
+                            cache[cand] = fh.read()
+                    except (OSError, UnicodeDecodeError):
+                        cache[cand] = None
+                raw_text = cache[cand]
+        if raw_text is None:
+            item["quote_verified"] = None
+            item["quote_match"] = "source_unavailable"
+            summary["source_unavailable"] += 1
+        else:
+            ok, mode = _quote_in_source(quote.strip(), raw_text)
+            item["quote_verified"] = ok
+            item["quote_match"] = mode
+            if ok:
+                summary["verified"] += 1
+            else:
+                summary["unverified"] += 1
+                if item.get("kind") == "fact":
+                    item["effective_kind"] = "unconfirmed"
+                item["verification_note"] = (
+                    "Quote not matched verbatim in %s; flagged unconfirmed." % rel_file
+                )
+        out.append(item)
+    return out, summary
+
+
+def collect_gaps(report, plan):
+    gaps = []
+    for x in (report.get("must_fix_failed") or []):
+        gaps.append("must_fix:%s" % x)
+    for x in (report.get("must_disclose_flagged") or []):
+        gaps.append("must_disclose:%s" % x)
+    for u in (plan.get("unknowns") or []):
+        if isinstance(u, dict) and u.get("field"):
+            gaps.append("unknown:%s" % u["field"])
+    return gaps
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--plan", default="/app/work/plan.json")
     ap.add_argument("--brief", default="/app/work/preflight.json")
     ap.add_argument("--report", default="/app/work/validation_report.json")
     ap.add_argument("--case", default="/input/case.json")
+    ap.add_argument("--input-root", default=None,
+                    help="input root for evidence quote verification (default: dirname of --case)")
     ap.add_argument("--out", default=None,
                     help="deliverable dir; overrides the case output_root "
                          "(default: case output_root, else /app/output)")
@@ -298,6 +408,9 @@ def main(argv=None):
 
     from preflight import contract_keys
     oc, contract_source = contract_keys(case if case.get("output_contract") else brief)
+    input_root = args.input_root or os.path.dirname(os.path.abspath(args.case))
+    verified_evidence, ev_summary = verify_evidence_quotes(plan.get("evidence") or [], input_root)
+    gaps = collect_gaps(report, plan)
     status = derive_status(report, plan)
     result = {
         "case_id": plan.get("case_id") or case.get("case_id") or "NOT_REPORTED",
@@ -315,9 +428,10 @@ def main(argv=None):
         "decision_rules": plan.get("decision_rules"),
         "risks": plan.get("risks"),
         "constraint_conflicts": plan.get("constraint_conflicts") or [],
-        "evidence": plan.get("evidence") or [],
+        "evidence": verified_evidence,
         "confirmation_items": plan.get("confirmation_items") or [],
         "unknowns": plan.get("unknowns") or [],
+        "gaps": gaps,
         "uncertainty": {
             "confidence": "high" if status == "complete" else "partial",
             "declared_unknowns": len(plan.get("unknowns") or []),
@@ -422,6 +536,11 @@ def main(argv=None):
             result["status"] = status = "partial"
             result["uncertainty"]["confidence"] = "partial"
         result["uncertainty"]["limits"].append("Unresolved contract fields: " + ", ".join(missing))
+    if ev_summary["unverified"]:
+        result["uncertainty"]["limits"].append(
+            "Evidence quotes not matched verbatim in source: %d/%d (flagged unconfirmed)"
+            % (ev_summary["unverified"], ev_summary["total"])
+        )
     result["change_record"][-1]["status_derived_as"] = status
     result["output_contract_coverage"] = contract_report
 
@@ -434,14 +553,36 @@ def main(argv=None):
               encoding="utf-8") as fh:
         json.dump(report, fh, ensure_ascii=False, indent=2)
     written.append("validation_report.json")
+
+    # Seal all delivered sibling artifacts (result.json itself is recorded in repro_manifest.json).
+    artifact_paths = {}
+    for rel in sorted(set(written)):
+        if rel == "result.json":
+            continue
+        p = Path(out_root) / rel
+        if p.is_file() and not p.is_symlink():
+            artifact_paths[rel] = p
+    result["verification"] = {
+        "evidence_verification": ev_summary,
+        "sealed_at_utc": utc(),
+        "verify_command": "python3 scripts/contract_utils.py --verify result.json",
+    }
+    if seal_artifacts is not None:
+        sealed = seal_artifacts(result, artifact_paths)
+    else:
+        sealed = {label: hashlib.sha256(p.read_bytes()).hexdigest()
+                  for label, p in artifact_paths.items()}
+        result["verification"]["verified_artifact_sha256"] = sealed
+
     result["change_record"][-1]["wrote"] = written + ["result.json"]
     with open(os.path.join(out_root, "result.json"), "w", encoding="utf-8") as fh:
         json.dump(result, fh, ensure_ascii=False, indent=2)
     written.append("result.json")
 
-    print("BUILD status=%s verdict=%s contract_keys=%s"
+    print("BUILD status=%s verdict=%s contract_keys=%s sealed=%d quote_verified=%d/%d"
           % (status, report.get("verdict"),
-             ",".join(sorted(oc.keys())) or "none(fallback)"))
+             ",".join(sorted(oc.keys())) or "none(fallback)",
+             len(sealed), ev_summary["verified"], ev_summary["total"]))
     if report.get("repair_list"):
         print("OUTSTANDING REPAIRS (%d) — fix plan.json and re-run stages 3-4:"
               % len(report["repair_list"]))
@@ -452,4 +593,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        print(json.dumps({"stage": "build_result", "status": "failed",
+                          "error": "%s: %s" % (exc.__class__.__name__, exc)},
+                         ensure_ascii=False))
+        sys.exit(0)

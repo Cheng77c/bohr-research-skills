@@ -387,12 +387,20 @@ def main() -> int:
               f"audit.json is not readable JSON ({e}). Fix the JSON syntax; "
               "a trailing comma or an unescaped quote is the usual cause.")
         return finish(False, {})
+    if not isinstance(audit, dict):
+        r.err("E1", str(audit_path),
+              f"audit.json must be a JSON object, got {type(audit).__name__}.")
+        return finish(False, {})
     try:
         seg = json.loads(Path(args.segments).read_text(encoding="utf-8"))
     except Exception as e:                     # noqa: BLE001 - reported as E1
         r.err("E1", str(args.segments),
               f"segments.json is not readable ({e}). Re-run "
               "prepare_case.py.")
+        return finish(False, {})
+    if not isinstance(seg, dict):
+        r.err("E1", str(args.segments),
+              f"segments.json must be a JSON object, got {type(seg).__name__}.")
         return finish(False, {})
     mpath = Path(args.manuscript) if args.manuscript else \
         Path(args.segments).parent / "manuscript.txt"

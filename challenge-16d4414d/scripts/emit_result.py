@@ -48,12 +48,25 @@ from __future__ import annotations
 
 import argparse
 import csv
+import datetime as dt
 import hashlib
 import json
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+try:
+    import attach_meta as _attach_meta
+except ImportError:
+    _attach_meta = None
+try:
+    import contract_utils as _contract_utils
+except ImportError:
+    _contract_utils = None
 
 SEV_ORDER = {"critical": 0, "major": 1, "minor": 2}
 SEV_LABEL = {"critical": "critical", "major": "major", "minor": "minor"}
@@ -105,16 +118,166 @@ def sha256_file(p: Path) -> str | None:
         return None
 
 
-def load_json(p: Path, label: str, fatal: bool) -> dict:
+def safe_load_json_dict(p: Path, label: str) -> tuple[dict, str | None]:
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
+        obj = json.loads(p.read_text(encoding="utf-8"))
     except Exception as e:                     # noqa: BLE001 - reported
-        if fatal:
-            print(f"FIX: {label} at {p} is unreadable ({e}). "
-                  "Re-run the previous stage.")
-            sys.exit(1)
-        print(f"  note: optional {label} at {p} unreadable ({e}); continuing.")
+        return {}, f"{label} at {p} is unreadable ({type(e).__name__}: {e})"
+    if not isinstance(obj, dict):
+        return {}, f"{label} at {p} must be a JSON object, got {type(obj).__name__}"
+    return obj, None
+
+
+def normalize_contract(case: dict) -> tuple[dict[str, str], str]:
+    raw = case.get("output_contract")
+    if raw is None:
+        raw = case.get("outputContract")
+    if raw is None or raw == {} or raw == []:
+        return {}, "default_fallback"
+    parsed_source = "default_fallback"
+    if _contract_utils is not None:
+        parsed_source = _contract_utils.parse_contract({"output_contract": raw}).get("source", "default_fallback")
+    if isinstance(raw, dict) and isinstance(raw.get("required_fields"), list):
+        out: dict[str, str] = {}
+        for item in raw["required_fields"]:
+            if isinstance(item, str) and item.strip():
+                out[item.strip()] = "unspecified"
+            elif isinstance(item, dict) and item.get("name"):
+                out[str(item["name"]).strip()] = str(item.get("type") or "unspecified")
+        return out, "nested_required_fields"
+    if isinstance(raw, list):
+        out = {str(k).strip(): "unspecified" for k in raw
+               if isinstance(k, (str, int, float)) and str(k).strip()}
+        return out, "plain_list"
+    if isinstance(raw, dict):
+        skip_meta = {"notes", "description", "version", "schema"}
+        out = {}
+        for k, v in raw.items():
+            ks = str(k)
+            if ks in skip_meta and isinstance(v, str):
+                continue
+            if ks == "files" and isinstance(v, dict):
+                continue
+            if isinstance(v, dict):
+                if v.get("required") is False:
+                    continue
+                out[ks] = str(v.get("type") or "unspecified")
+            else:
+                out[ks] = str(v) if isinstance(v, str) else "unspecified"
+        return out, parsed_source if parsed_source != "default_fallback" else "flat_map"
+    return {}, "default_fallback"
+
+
+def _write_repro_manifest(inp_rows: list[dict], input_digest: str, out: Path,
+                          engine_cmd: str) -> dict:
+    outputs = []
+    for f in sorted(out.iterdir()):
+        if f.is_file() and not f.is_symlink() and f.name != "repro_manifest.json":
+            outputs.append({
+                "path": f.name,
+                "sha256": sha256_file(f) or "-",
+                "bytes": f.stat().st_size,
+            })
+    manifest = {
+        "engine_command": engine_cmd,
+        "python": sys.version.split()[0],
+        "input_digest": input_digest,
+        "input": [{"path": r["path"], "sha256": r["sha256_full"], "bytes": r["bytes"]}
+                  for r in inp_rows],
+        "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "outputs": outputs,
+    }
+    (out / "repro_manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"repro_manifest": "repro_manifest.json", "input_digest": input_digest,
+            "outputs_recorded": len(outputs)}
+
+
+def _prepare_meta(inp_dir: Path, out: Path) -> tuple[list[dict], dict, str]:
+    if _attach_meta is None:
+        return [], {"missing": ["attach_meta.py unavailable"]}, ""
+    rows = _attach_meta.build_inventory(inp_dir)
+    _attach_meta.write_tsv(out / "inventory.tsv", rows)
+    dims = _attach_meta.summarize_dimensions(rows)
+    dims["files"] = len(rows)
+    input_digest = hashlib.sha256(
+        "\n".join(sorted(f"{r['path']}:{r['sha256_full']}" for r in rows)).encode("utf-8")
+    ).hexdigest()[:16]
+    return rows, dims, input_digest
+
+
+def _apply_run_state(result: dict, status: str, gaps: list[str], engine_cmd: str,
+                     dims: dict, input_digest: str) -> None:
+    state_map = _attach_meta.STATE_MAP if _attach_meta is not None else {
+        "complete": "成功", "partial": "部分完成",
+        "unable-to-judge": "无法判断", "failed": "拒答",
+    }
+    run_state = state_map.get(str(status or "").lower(), "部分完成")
+    result["run_state"] = run_state
+    result["gaps"] = gaps
+    if run_state != "成功":
+        reason = (gaps or result.get("uncertainty") or result.get("errors") or ["见 result.json"])[:5]
+        result["run_state_reason"] = reason
+        result["handover"] = "未满足项见 run_state_reason / gaps；补齐材料或修复后重跑入口命令即可接管"
+        result["can_take_over_at"] = {"unmet": reason, "rerun": engine_cmd}
+    dims_out = dict(dims)
+    dims_out["reproduce"] = {
+        "repro_manifest": "repro_manifest.json",
+        "input_digest": input_digest,
+    }
+    result["metadata_coverage"] = dims_out
+    result["inventory"] = "inventory.tsv"
+    result["repro_manifest"] = "repro_manifest.json"
+    result["input_digest"] = input_digest
+
+
+def _write_failed_delivery(out: Path, case_id, errors: list[str], inp_dir: Path,
+                           engine_cmd: str) -> int:
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        rows, dims, input_digest = _prepare_meta(inp_dir, out)
+        res = {
+            "case_id": case_id,
+            "status": "failed",
+            "status_reasons": errors,
+            "errors": errors,
+            "findings": [],
+            "claims": [],
+            "uncertainty": errors,
+            "not_checked": [{"item": "all seven audit facets", "reason": "; ".join(errors)}],
+            "needs_confirmation": [{"item": "missing or unreadable stage inputs",
+                                    "what_would_settle_it": "re-run prepare_case.py / regenerate audit.json"}],
+            "sources": [],
+            "change_log": [{"stage": "emit_result", "change": "failed cleanly (exit 0): " + "; ".join(errors)}],
+        }
+        _apply_run_state(res, "failed", errors, engine_cmd, dims, input_digest)
+        sealed_targets = {}
+        inv_path = out / "inventory.tsv"
+        if inv_path.is_file():
+            sealed_targets["inventory.tsv"] = inv_path
+        if _contract_utils is not None:
+            _contract_utils.seal_artifacts(res, sealed_targets)
+        res.setdefault("verification", {})["seal_scope"] = "sibling_artifacts"
+        (out / "result.json").write_text(
+            json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
+        _write_repro_manifest(rows, input_digest, out, engine_cmd)
+    except Exception as exc:                   # noqa: BLE001 - never crash CLI
+        print(json.dumps({"status": "failed", "errors": errors,
+                          "fallback_write_error": f"{type(exc).__name__}: {exc}"},
+                         ensure_ascii=False))
+        return 0
+    for e in errors:
+        print(f"FIX: {e}")
+    print(f"EMIT: wrote failed fallback {out / 'result.json'} (exit 0)")
+    return 0
+
+
+def load_json(p: Path, label: str, fatal: bool) -> dict:
+    obj, err = safe_load_json_dict(p, label)
+    if err:
+        print(f"  note: optional {err}; continuing.")
         return {}
+    return obj
 
 
 def coerce(value, declared: str):
@@ -492,30 +655,48 @@ def main() -> int:
     args = ap.parse_args()
 
     out = Path(args.output)
-    out.mkdir(parents=True, exist_ok=True)
+    engine_cmd = " ".join(sys.argv)
     case_path = Path(args.case)
-    case = load_json(case_path, "case.json", fatal=False) \
-        if case_path.is_file() else {}
-    audit = load_json(Path(args.audit), "audit.json", fatal=True)
-    seg = load_json(Path(args.segments), "segments.json", fatal=True)
-    check_path = Path(args.check) if args.check else \
-        Path(args.audit).parent / "audit_check.json"
-    check = load_json(check_path, "audit_check.json", fatal=False) \
-        if check_path.is_file() else {}
+    inp_dir = case_path.parent if case_path.is_file() else case_path.parent
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        input_notes: list[str] = []
+        case: dict = {}
+        if case_path.is_file():
+            case, case_err = safe_load_json_dict(case_path, "case.json")
+            if case_err:
+                input_notes.append(case_err)
+        audit, audit_err = safe_load_json_dict(Path(args.audit), "audit.json")
+        seg, seg_err = safe_load_json_dict(Path(args.segments), "segments.json")
+        fatal_errs = [e for e in (audit_err, seg_err) if e]
+        if fatal_errs:
+            return _write_failed_delivery(
+                out, case.get("case_id") or case.get("id"), fatal_errs + input_notes,
+                inp_dir if inp_dir.is_dir() else Path("."), engine_cmd)
 
-    case_id = audit.get("case_id") or case.get("case_id") or case.get("id")
-    contract = case.get("output_contract") or case.get("outputContract") or {}
-    if isinstance(contract, dict) and isinstance(contract.get("required_fields"), list):
-        contract = contract["required_fields"]
-    if isinstance(contract, list):
-        contract = {k: "unspecified" for k in contract if isinstance(k, str) and k}
-    elif isinstance(contract, dict):
-        contract = {k: (v.get("type") if isinstance(v, dict) else v)
-                    for k, v in contract.items()
-                    if not isinstance(v, dict) or v.get("required") is not False}
-    if not isinstance(contract, dict):
-        contract = {}
+        check_path = Path(args.check) if args.check else \
+            Path(args.audit).parent / "audit_check.json"
+        check: dict = {}
+        if check_path.is_file():
+            check, check_err = safe_load_json_dict(check_path, "audit_check.json")
+            if check_err:
+                input_notes.append(check_err)
 
+        case_id = audit.get("case_id") or case.get("case_id") or case.get("id")
+        contract, contract_source = normalize_contract(case)
+        return _emit_body(args, out, case_path, inp_dir, engine_cmd, case_id,
+                          contract, contract_source, audit, seg, check,
+                          check_path, input_notes)
+    except Exception as exc:                   # noqa: BLE001 - never crash CLI
+        return _write_failed_delivery(
+            out, None, [f"unexpected {type(exc).__name__}: {exc}"],
+            inp_dir if inp_dir.is_dir() else Path("."), engine_cmd)
+
+
+def _emit_body(args, out: Path, case_path: Path, inp_dir: Path, engine_cmd: str,
+               case_id, contract: dict, contract_source: str, audit: dict,
+               seg: dict, check: dict, check_path: Path,
+               input_notes: list[str]) -> int:
     current = {"audit": sha256_file(Path(args.audit)),
                "segments": sha256_file(Path(args.segments)),
                "manuscript": sha256_file(Path(args.segments).parent / "manuscript.txt")}
@@ -525,7 +706,7 @@ def main() -> int:
     check_pass = bool(check.get("all_pass")) if check else False
     audit_status = audit.get("status") or "partial"
     status = audit_status
-    status_reasons: list[str] = []
+    status_reasons: list[str] = list(input_notes)
     if audit_status == "complete" and not check_pass:  # never upgrades
         status = "partial"
         if check:
@@ -699,6 +880,10 @@ def main() -> int:
     contract_notes: list[str] = []
     consumed: set[str] = set()
     for field, declared in contract.items():
+        if str(field) == "case_id":
+            result["case_id"] = case_id if case_id else None
+            contract_notes.append(f"`case_id` <- verbatim case_id (declared type {declared!r})")
+            continue
         key = match_alias(str(field))
         if key is not None:
             consumed.add(key)
@@ -731,9 +916,6 @@ def main() -> int:
     result["not_checked"] = payload["not_checked"]
     result["needs_confirmation"] = audit.get("needs_confirmation") or []
     result["sources"] = sources
-    # The full payload is kept here so nothing is lost when the contract is
-    # narrow -- but findings and claims are not repeated when a contract field
-    # already carries them, because a duplicated 100 KB array helps no one.
     result["audit"] = {
         "coverage": audit.get("coverage") or {},
         "summary_note": audit.get("summary_note"),
@@ -758,15 +940,18 @@ def main() -> int:
             "must_disclose": check.get("must_disclose") or [],
             "skipped_checks": check.get("skipped_checks") or [],
         },
+        "contract_source": contract_source,
         "contract_notes": contract_notes,
         "artifacts": {
             "review_report": "review_report.md",
             "findings_csv": "findings.csv",
             "scorecard": "audit_scorecard.json",
             "provenance": "provenance.json",
+            "inventory": "inventory.tsv",
+            "repro_manifest": "repro_manifest.json",
         },
         "preview_note": "all deliverables of this Skill are text (JSON / "
-                        "Markdown / CSV); there is no Office, slide or "
+                        "Markdown / CSV / TSV); there is no Office, slide or "
                         "diagram artifact, so no rendered PDF/PNG preview "
                         "applies.",
     }
@@ -777,9 +962,7 @@ def main() -> int:
                   f"claim(s); status {audit_status} -> {status}",
     }]
 
-    # ---- write ----------------------------------------------------------
-    (out / "result.json").write_text(
-        json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    # ---- write leaf artifacts first (non-circular SHA-256 DAG) ----------
     (out / "review_report.md").write_text(report_md, encoding="utf-8")
     (out / "audit_scorecard.json").write_text(
         json.dumps(scorecard, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -793,6 +976,47 @@ def main() -> int:
         w.writeheader()
         for row in rows:
             w.writerow(row)
+
+    # ---- metadata inventory + run_state/handover ------------------------
+    inv_rows, dims, input_digest = _prepare_meta(
+        inp_dir if inp_dir.is_dir() else Path("."), out)
+    gaps: list[str] = []
+    if status != "complete":
+        for sr in status_reasons:
+            gaps.append(sr)
+        for nc_item in (audit.get("not_checked") or []):
+            if isinstance(nc_item, dict):
+                gaps.append(f"not_checked: {nc_item.get('item', '')} ({nc_item.get('reason', '')})")
+            else:
+                gaps.append(f"not_checked: {nc_item}")
+        for e in (check.get("must_fix") or []):
+            gaps.append(f"checker {e.get('code')}: {e.get('where')}")
+        if not gaps:
+            gaps = ["see result.json uncertainty / needs_confirmation"]
+    _apply_run_state(result, status, gaps[:10], engine_cmd, dims, input_digest)
+
+    # ---- seal sibling leaf artifacts into result.json -------------------
+    sealed_targets = {
+        name: out / name
+        for name in ("review_report.md", "findings.csv",
+                     "audit_scorecard.json", "inventory.tsv")
+        if (out / name).is_file()
+    }
+    if _contract_utils is not None:
+        _contract_utils.seal_artifacts(result, sealed_targets)
+    else:
+        result.setdefault("verification", {})["verified_artifact_sha256"] = {
+            k: sha256_file(p) for k, p in sorted(sealed_targets.items())
+        }
+    result["verification"].update({
+        "seal_scope": "sibling_artifacts",
+        "checker_all_pass": check_pass,
+        "contract_source": contract_source,
+    })
+
+    # ---- write final result.json, then provenance.json, then repro_manifest
+    (out / "result.json").write_text(
+        json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
 
     prov = {
         "entrypoint": "scripts/emit_result.py",
@@ -819,29 +1043,32 @@ def main() -> int:
                 "No benchmark or platform score is recorded here.",
     }
     for name in ("result.json", "review_report.md", "findings.csv",
-                 "audit_scorecard.json"):
+                 "audit_scorecard.json", "inventory.tsv"):
         prov["outputs"][name] = sha256_file(out / name)
     (out / "provenance.json").write_text(
         json.dumps(prov, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_repro_manifest(inv_rows, input_digest, out, engine_cmd)
 
     print(f"EMIT: wrote {out / 'result.json'}")
-    print(f"  status={status}  verdict={decision}  "
+    print(f"  status={status}  run_state={result['run_state']}  verdict={decision}  "
           f"findings={len(findings)} "
           f"(critical {sev_counts['critical']} / major {sev_counts['major']} "
           f"/ minor {sev_counts['minor']})  "
           f"claims={len(audit.get('claims') or [])}")
-    print(f"  contract fields filled: {len(contract)} "
-          f"({', '.join(map(str, contract)) if contract else 'none declared'})")
+    print(f"  contract fields filled: {len(contract)} ({contract_source}: "
+          f"{', '.join(map(str, contract)) if contract else 'none declared'})")
     print(f"  anchored_finding_ratio={scorecard['anchored_finding_ratio']}  "
           f"executable_recommendation_ratio="
           f"{scorecard['executable_recommendation_ratio']}")
+    print(f"  sealed={len(result['verification']['verified_artifact_sha256'])} artifact(s)  "
+          f"inventory_files={dims.get('files', 0)}  input_digest={input_digest}")
     if check and not check.get("all_pass"):
         print(f"  NOTE: check_audit.py left "
               f"{len(check.get('must_fix') or [])} unresolved must-fix "
               f"item(s); they are listed in result.json uncertainty and "
               f"status is '{status}'. Fix them and re-run both scripts.")
     print(f"  also wrote: review_report.md, findings.csv, "
-          f"audit_scorecard.json, provenance.json")
+          f"audit_scorecard.json, provenance.json, inventory.tsv, repro_manifest.json")
     return 0
 
 

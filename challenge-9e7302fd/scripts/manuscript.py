@@ -317,7 +317,9 @@ def _is_heading(line, prev_blank, next_blank):
         return _split_num(m.group("body"))
 
     words = t.split()
-    if t.endswith((".", ";", "，", "。", ",", ":", "：")) and len(words) > 4:
+    if t.endswith((".", ";", "!", "?", "，", "。", "！", "？", "；", ",", ":", "：")) and (
+        len(words) > 4 or _has_cjk(t)
+    ):
         return None
     if re.search(r"\b[pP]\s*[<=>]|\bn\s*=|\d%\b", t):
         return None            # a sentence reporting a statistic, not a title
@@ -337,7 +339,9 @@ def _is_heading(line, prev_blank, next_blank):
 
     # 4. a short title-ish line isolated by blank lines on both sides
     if (prev_blank and next_blank and len(t) <= 70
-            and TEXTISH_RE.search(t) and not re.search(r"[.;:]\s", t)
+            and TEXTISH_RE.search(t)
+            and not re.search(r"[.;:]\s", t)
+            and not re.search(r"[。！？；]", t)
             and sum(c.isdigit() for c in t) <= 4):
         if 1 <= len(words) <= 7 and (t.isupper() or t[0].isupper()
                                      or not t.isascii()):
@@ -519,7 +523,18 @@ def cmd_build(args):
 # locate
 # --------------------------------------------------------------------------
 
+_CJK_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]")
+
+
+def _has_cjk(s: str) -> bool:
+    return bool(_CJK_RE.search(s or ""))
+
+
 def _ngrams(s, n=6):
+    if _has_cjk(s):
+        compact = re.sub(r"\s+", "", s)
+        k = min(n, 3)
+        return {compact[i:i + k] for i in range(max(0, len(compact) - k + 1))}
     toks = s.split()
     return {" ".join(toks[i:i + n]) for i in range(max(0, len(toks) - n + 1))}
 
@@ -531,9 +546,10 @@ def locate_quote(index, quote, k=3):
     nq = norm_for_match(quote)
     out = {"quote": quote, "normalised": nq, "quote_sha256": quote_hash(quote),
            "found": False, "hits": [], "near_misses": [], "advice": None}
-    if len(nq) < 8:
-        out["advice"] = ("quote is too short to verify (< 8 normalised "
-                         "characters); quote a full clause")
+    min_len = 4 if _has_cjk(nq) else 8
+    if len(nq) < min_len:
+        out["advice"] = (f"quote is too short to verify (< {min_len} normalised "
+                         f"characters); quote a full clause")
         return out
     for s in index["sections"]:
         for para in s["paragraphs"]:
@@ -589,11 +605,28 @@ def locate_quote(index, quote, k=3):
 
 
 def cmd_locate(args):
-    index = json.load(open(args.index, encoding="utf-8"))
+    if not os.path.isfile(args.index):
+        print(json.dumps({"tool": "manuscript.py", "command": "locate",
+                          "ok": False, "error": f"index not found: {args.index}"},
+                         ensure_ascii=False, indent=2))
+        return 0
+    try:
+        index = json.load(open(args.index, encoding="utf-8"))
+    except Exception as exc:
+        print(json.dumps({"tool": "manuscript.py", "command": "locate",
+                          "ok": False, "error": f"invalid index JSON: {exc}"},
+                         ensure_ascii=False, indent=2))
+        return 0
     quotes = list(args.quote or [])
     if args.quotes_file:
-        quotes += [ln.rstrip("\n") for ln in
-                   open(args.quotes_file, encoding="utf-8") if ln.strip()]
+        if os.path.isfile(args.quotes_file):
+            quotes += [ln.rstrip("\n") for ln in
+                       open(args.quotes_file, encoding="utf-8") if ln.strip()]
+        else:
+            print(json.dumps({"tool": "manuscript.py", "command": "locate",
+                              "ok": False, "error": f"quotes file not found: {args.quotes_file}"},
+                             ensure_ascii=False, indent=2))
+            return 0
     results = [locate_quote(index, q, args.near) for q in quotes]
     payload = {"tool": "manuscript.py", "command": "locate",
                "total": len(results),
@@ -635,8 +668,21 @@ def build_parser():
 
 
 def main(argv=None):
-    args = build_parser().parse_args(argv)
-    return args.func(args)
+    try:
+        args = build_parser().parse_args(argv)
+        return args.func(args)
+    except SystemExit as exc:
+        if exc.code == 0:
+            return 0
+        print(json.dumps({"tool": "manuscript.py", "ok": False,
+                          "error": "invalid CLI arguments; use --help for usage"},
+                         ensure_ascii=False, indent=2))
+        return 0
+    except Exception as exc:
+        print(json.dumps({"tool": "manuscript.py", "ok": False,
+                          "error": f"{type(exc).__name__}: {exc}"},
+                         ensure_ascii=False, indent=2))
+        return 0
 
 
 if __name__ == "__main__":

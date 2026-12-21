@@ -86,3 +86,33 @@ with no `--review` at all, which the harness cannot express as a mutation of a
 (case, review) pair. That path is covered in README section 6 instead. It is
 listed here rather than quietly omitted, because a check nobody has proven
 bites has not been shown to work.
+
+
+## 4. Hardening regression suite (v1.1)
+
+| test | passed |
+|-|-|
+| `cross_unit_mass` | yes |
+| `cross_unit_mg_to_kg` | yes |
+| `cross_unit_volume` | yes |
+| `cross_unit_time` | yes |
+| `pack_pricing_ceil` | yes |
+| `pack_pricing_exact` | yes |
+| `pack_pricing_missing_size_not_reported` | yes |
+| `missing_unit_not_reported` | yes |
+| `ambiguous_price_unit_not_reported` | yes |
+| `incomparable_sheets_kg` | yes |
+| `incomparable_mg_ml` | yes |
+| `includes_replicates_no_double_count` | yes |
+| `duplicate_list_requirement_detected` | yes |
+| `safe_eval_ast_only` | yes |
+| `ethics_negated_or_digits_rejected` | yes |
+| `keyword_only_downgraded_partial` | yes |
+| `ethics_digits_not_satisfied_effective` | yes |
+| `out_of_domain_tag` | yes |
+| `quote_verified_note_downgrade` | yes |
+| `four_shape_output_contract` | yes |
+| `sha256_seal_and_attach_meta` | yes |
+| `bad_inputs_exit0_honest_result` | yes |
+
+- hardening passed: **22 / 22**

@@ -247,7 +247,7 @@
    },
    "basis": {
     "type": "recomputation",
-    "detail": "A two-tailed t of 2.41 on 104 degrees of freedom gives p = 0.0177. Allowing for the rounding of the printed t (the whole interval 2.405 to 2.415), the implied p lies in [0.01766, 0.01776]. The printed 0.004 is outside that envelope by a factor of four, so the two printed numbers cannot both be right. Note that the direction of the error favours the authors' hypothesis: 0.004 reads as much stronger evidence than 0.018.",
+    "detail": "A two-tailed t of 2.41 on 104 degrees of freedom gives p = 0.0177. Allowing for the rounding of the printed t (the whole interval 2.405 to 2.415), the implied p lies in [0.01748, 0.01794]. The printed 0.004 is outside that envelope by a factor of four, so the two printed numbers cannot both be right. Note that the direction of the error favours the authors' hypothesis: 0.004 reads as much stronger evidence than 0.018.",
     "tool_record": {
      "tool": "statcheck.py",
      "tool_version": "1.0.0",

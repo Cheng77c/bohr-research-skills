@@ -25,17 +25,28 @@ Standard library only. Paths resolve from $SKILL_DIR or this file's location.
 """
 
 import argparse
+import ast
 import json
+import math
+import operator
 import os
 import re
 import sys
 import unicodedata
 from datetime import datetime, timezone
+from pathlib import Path
 
-SKILL_VERSION = "1.0.0"
+sys.dont_write_bytecode = True
+SKILL_VERSION = "1.1.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 SKILL_DIR = os.environ.get("SKILL_DIR") or os.path.dirname(HERE)
 DEFAULT_RULES = os.path.join(SKILL_DIR, "rules", "feasibility_rules.json")
+
+import attach_meta  # noqa: E402
+import contract_utils  # noqa: E402
+import quote_fill  # noqa: E402
 
 NOT_REPORTED = "NOT_REPORTED"
 
@@ -116,6 +127,126 @@ def num(v):
         if m:
             return float(m.group(0))
     return None
+
+
+_SAFE_BINOPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+    ast.Pow: operator.pow,
+}
+_SAFE_UNARYOPS = {ast.UAdd: operator.pos, ast.USub: operator.neg}
+_SAFE_FUNCS = {
+    "min": min,
+    "max": max,
+    "abs": abs,
+    "round": round,
+    "ceil": math.ceil,
+    "floor": math.floor,
+}
+
+
+def safe_eval(expr, env=None):
+    """AST-based safe arithmetic evaluator (no raw eval()).
+
+    Returns (float_value, None) on success or (None, error_reason) on failure.
+    """
+    if not isinstance(expr, str) or not expr.strip():
+        return None, "empty expression"
+    if len(expr) > 1000:
+        return None, "expression too long"
+    env = env or {}
+    try:
+        tree = ast.parse(expr, mode="eval")
+    except SyntaxError as exc:
+        return None, "syntax error: %s" % exc.msg
+
+    def _eval(node):
+        if isinstance(node, ast.Expression):
+            return _eval(node.body)
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+                raise ValueError("unsupported constant: %r" % (node.value,))
+            return float(node.value)
+        if isinstance(node, ast.Name):
+            if node.id in env and not isinstance(env[node.id], bool):
+                v = env[node.id]
+                if isinstance(v, (int, float)):
+                    return float(v)
+            raise ValueError("disallowed name: %s" % node.id)
+        if isinstance(node, ast.UnaryOp) and type(node.op) in _SAFE_UNARYOPS:
+            return _SAFE_UNARYOPS[type(node.op)](_eval(node.operand))
+        if isinstance(node, ast.BinOp) and type(node.op) in _SAFE_BINOPS:
+            left = _eval(node.left)
+            right = _eval(node.right)
+            if isinstance(node.op, ast.Pow) and abs(right) > 100:
+                raise ValueError("exponent too large")
+            if isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod)) and right == 0:
+                raise ValueError("division by zero")
+            return _SAFE_BINOPS[type(node.op)](left, right)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            if node.func.id in _SAFE_FUNCS and not node.keywords:
+                args = [_eval(a) for a in node.args]
+                return float(_SAFE_FUNCS[node.func.id](*args))
+            raise ValueError("disallowed call: %s" % node.func.id)
+        raise ValueError("disallowed syntax node: %s" % type(node).__name__)
+
+    try:
+        val = float(_eval(tree))
+        if not math.isfinite(val):
+            return None, "non-finite result"
+        return val, None
+    except Exception as exc:
+        return None, "%s: %s" % (type(exc).__name__, exc)
+
+
+def make_ledger_entry(version, kind, operand, expr, terms, result, unit="", tol=1e-4):
+    """Build a recomputable arithmetic_ledger record verified via safe_eval."""
+    recomp, err = safe_eval(expr)
+    if err is not None or result is None:
+        ok = False
+    else:
+        scale = max(1.0, abs(float(result)))
+        ok = abs(recomp - float(result)) <= max(tol, 1e-4 * scale)
+    rec = {
+        "version": version,
+        "kind": kind,
+        "operand": operand,
+        "expr": expr,
+        "terms": terms,
+        "result": round(float(result), 4) if isinstance(result, (int, float)) else result,
+        "unit": unit,
+        "recompute_ok": ok,
+    }
+    if err is not None:
+        rec["recompute_error"] = err
+    return rec
+
+
+def _has_real_approval(rules, text):
+    """True only if an approval token appears in a non-negated clause.
+
+    Bare numbers/digits never count as approval evidence.
+    """
+    cl_rules = rules.get("checklist") or {}
+    approvals = [a.lower() for a in (cl_rules.get("approval_tokens") or [])]
+    neg_terms = [n.lower() for n in (cl_rules.get("approval_negation_terms") or [
+        "未获批", "尚未获批", "未批准", "尚未批准", "未通过", "未提交", "尚未提交",
+        "待审批", "待提交", "待补", "not approved", "unapproved", "pending approval",
+        "not submitted", "without approval", "no approval", "denied",
+    ])]
+    for line in str(text or "").splitlines():
+        for cl in clauses(line):
+            low = norm_text(cl).lower()
+            if not any(a in low for a in approvals):
+                continue
+            if any(neg in low for neg in neg_terms):
+                continue
+            return True
+    return False
 
 
 def norm_text(s):
@@ -300,8 +431,13 @@ def _reqs(obj):
     labor_days = num(pick(r, ["labor_days", "laborDays", "man_days", "人天"]))
     labor_hours = num(pick(r, ["labor_hours", "man_hours", "工时"]))
     replicates = num(pick(r, ["replicates", "repetitions", "n_replicates", "重复数", "样本量"]))
+    inc_rep_raw = pick(r, ["quantities_include_replicates", "includes_replicates",
+                           "already_includes_replicates", "已含重复", "含重复"])
+    inc_rep = inc_rep_raw if isinstance(inc_rep_raw, bool) else None
     out = {"equipment_hours": {}, "equipment_days": {}, "consumables": {},
-           "labor_days": labor_days, "labor_hours": labor_hours, "replicates": replicates}
+           "labor_days": labor_days, "labor_hours": labor_hours,
+           "replicates": replicates, "includes_replicates": inc_rep,
+           "duplicates": []}
     for src, dst in ((eq_hours, "equipment_hours"), (eq_days, "equipment_days")):
         if isinstance(src, dict):
             for k, v in src.items():
@@ -314,25 +450,43 @@ def _reqs(obj):
                     k = pick(d, ["id", "name", "equipment", "设备"])
                     n = num(pick(d, ["hours", "days", "value", "quantity", "机时"]))
                     if k is not None and n is not None:
-                        out[dst][nkey(k)] = {"id": k, "value": n}
+                        nk = nkey(k)
+                        if nk in out[dst]:
+                            out["duplicates"].append({"section": dst, "id": k,
+                                                      "prev": out[dst][nk]["value"], "dup": n})
+                            continue
+                        out[dst][nk] = {"id": k, "value": n}
     if isinstance(cons, dict):
         for k, v in cons.items():
             q = num(v if not isinstance(v, dict) else pick(v, ["quantity", "qty", "amount", "数量"]))
             u = pick(v, ["unit", "单位"]) if isinstance(v, dict) else None
-            out["consumables"][nkey(k)] = {"id": k, "quantity": q, "unit": u,
-                                           "declared_total": num(pick(v, ["line_total", "total",
-                                                                          "小计"]))
-                                           if isinstance(v, dict) else None}
+            ir = pick(v, ["includes_replicates", "already_includes_replicates",
+                          "已含重复", "含重复"]) if isinstance(v, dict) else None
+            out["consumables"][nkey(k)] = {
+                "id": k, "quantity": q, "unit": u,
+                "includes_replicates": ir if isinstance(ir, bool) else None,
+                "declared_total": num(pick(v, ["line_total", "total", "小计"]))
+                if isinstance(v, dict) else None,
+            }
     elif isinstance(cons, list):
         for d in cons:
             if isinstance(d, dict):
                 k = pick(d, ["id", "name", "item", "名称"])
                 if k is None:
                     continue
-                out["consumables"][nkey(k)] = {
+                nk = nkey(k)
+                q = num(pick(d, ["quantity", "qty", "amount", "数量"]))
+                if nk in out["consumables"]:
+                    out["duplicates"].append({"section": "consumables", "id": k,
+                                              "prev": out["consumables"][nk]["quantity"], "dup": q})
+                    continue
+                ir = pick(d, ["includes_replicates", "already_includes_replicates",
+                              "已含重复", "含重复"])
+                out["consumables"][nk] = {
                     "id": k,
-                    "quantity": num(pick(d, ["quantity", "qty", "amount", "数量"])),
+                    "quantity": q,
                     "unit": pick(d, ["unit", "单位"]),
+                    "includes_replicates": ir if isinstance(ir, bool) else None,
                     "declared_total": num(pick(d, ["line_total", "total", "小计"])),
                 }
     return out
@@ -556,21 +710,36 @@ def adapt(case, case_path=None, task_path=None):
                 "locator": pick(c, ["locator", "source", "定位"]),
                 "raw": c,
             })
-    contract = pick(case, A_CONTRACT)
-    if isinstance(contract, dict) and isinstance(contract.get("required_fields"), list):
-        contract = contract["required_fields"]
-    if isinstance(contract, dict):
-        contract_fields = sorted(k for k, spec in contract.items()
-                                 if not isinstance(spec, dict) or spec.get("required") is not False)
-    elif isinstance(contract, list):
-        contract_fields = [x if isinstance(x, str) else (pick(x, ["name", "field", "key"]) or str(x))
-                           for x in contract]
+    raw_contract = pick(case, A_CONTRACT)
+    contract_meta = contract_utils.parse_contract(
+        {"output_contract": raw_contract} if raw_contract is not None else {},
+        default_fields=(),
+    )
+    if isinstance(raw_contract, dict) and isinstance(raw_contract.get("required_fields"), list):
+        contract_fields = [
+            x if isinstance(x, str) else (pick(x, ["name", "field", "key"]) or "")
+            for x in raw_contract["required_fields"]
+        ]
+        contract_fields = [x for x in contract_fields if x]
+    elif isinstance(raw_contract, dict):
+        contract_fields = sorted(
+            k for k, spec in raw_contract.items()
+            if not str(k).startswith("_")
+            and k not in ("notes", "description", "version", "schema", "files")
+            and (not isinstance(spec, dict) or spec.get("required") is not False)
+        )
+    elif isinstance(raw_contract, list):
+        contract_fields = [
+            x if isinstance(x, str) else (pick(x, ["name", "field", "key"]) or "")
+            for x in raw_contract
+        ]
+        contract_fields = [x for x in contract_fields if x]
     else:
-        contract_fields = []
+        contract_fields = list(contract_meta["fields"])
     not_located = []
     for label, val in (("case_id", pick(case, A_CASE_ID)),
                        ("objective", pick(case, A_OBJECTIVE)),
-                       ("output_contract", contract if contract else None),
+                       ("output_contract", contract_fields or None),
                        ("hard_constraints", constraints or None),
                        ("resources", None if res["shape"] == "absent" else res),
                        ("plans/versions", versions or None),
@@ -601,6 +770,7 @@ def adapt(case, case_path=None, task_path=None):
         "constraints": constraints,
         "incompatibilities": as_list(pick(case, A_INCOMPAT)),
         "output_contract_fields": contract_fields,
+        "output_contract_meta": contract_meta,
         "materials": materials,
         "material_notes": mat_notes,
         "not_located": not_located,
@@ -616,19 +786,65 @@ def _tol(rules, recomputed):
     return max(float(t.get("relative", 0.005)) * abs(recomputed), float(t.get("absolute", 0.01)))
 
 
+def _norm_unit(unit):
+    if unit is None:
+        return None
+    u = str(unit).strip().replace("μ", "µ")
+    return u if u else None
+
+
+def is_ambiguous_unit(rules, unit):
+    u = _norm_unit(unit)
+    if u is None:
+        return False
+    tokens = (rules.get("sufficiency") or {}).get("ambiguous_unit_tokens") or [
+        "unknown", "tbd", "ambiguous", "unclear", "unspecified", "missing",
+        "n/a", "na", "?", "未知", "待定", "不详", "不明", "整包或单件",
+        "pack/unit", "pack_or_unit", "unit_or_pack",
+    ]
+    low = u.lower()
+    return any(low == str(t).strip().lower() for t in tokens)
+
+
+def is_pack_unit(rules, unit):
+    u = _norm_unit(unit)
+    if u is None:
+        return False
+    packs = (rules.get("sufficiency") or {}).get("pack_units") or [
+        "pack", "packs", "pkg", "box", "boxes", "bag", "bags", "bottle",
+        "bottles", "case", "carton", "包", "箱", "瓶", "盒", "套", "袋",
+    ]
+    low = u.lower()
+    return any(low == str(t).strip().lower() for t in packs)
+
+
+def _effective_replicates(item, req):
+    """Guard against double-counting when quantities already include replicates."""
+    rep = req.get("replicates")
+    flag = item.get("includes_replicates")
+    if flag is None:
+        flag = req.get("includes_replicates")
+    if flag is True:
+        return 1.0, True
+    if rep is not None and rep > 0:
+        return float(rep), flag
+    return 1.0, flag
+
+
 def _unit_family(rules, unit):
     fams = (rules.get("sufficiency") or {}).get("unit_families") or {}
-    if unit is None:
+    u = _norm_unit(unit)
+    if u is None or is_ambiguous_unit(rules, u):
         return None, None
-    u = str(unit).strip()
     for fam, table in fams.items():
         for k, mult in table.items():
-            if u == k or u.lower() == str(k).lower():
+            kn = _norm_unit(k)
+            if u == kn or u.lower() == str(kn).lower():
                 return fam, float(mult)
     return None, None
 
 
-def check_availability(ad, rules):
+def check_availability(ad, rules, ledger=None):
     """A1-A4: every item a version uses must exist, be available, and have capacity."""
     out = []
     eq = ad["resources"]["equipment"]
@@ -641,6 +857,13 @@ def check_availability(ad, rules):
         return out
     for v in ad["versions"]:
         req = v["requirements"]
+        for dup in req.get("duplicates") or []:
+            out.append(finding(
+                "R0_duplicate_requirement", "fail", "must_disclose",
+                "版本 %s 的需求列表 %s 中出现重复条目「%s」（已保留首次值 %s，忽略重复值 %s，"
+                "未做重复累加）。请核对是否重复录入。"
+                % (v["ref"], dup["section"], dup["id"], dup["prev"], dup["dup"]),
+                version=v["ref"], consumable=dup["id"] if dup["section"] == "consumables" else None))
         for key, item in list(req["equipment_hours"].items()) + list(req["equipment_days"].items()):
             spec = eq.get(key)
             if spec is None:
@@ -686,6 +909,11 @@ def check_availability(ad, rules):
             cap_h = spec.get("hours_available")
             if need_h is not None and cap_h is not None:
                 if need_h > cap_h:
+                    if ledger is not None:
+                        ledger.append(make_ledger_entry(
+                            v["ref"], "booking_shortfall", spec["id"],
+                            "%g - %g" % (need_h, cap_h),
+                            {"need_h": need_h, "cap_h": cap_h}, need_h - cap_h, "h"))
                     out.append(finding(
                         "A4_booking_window", "fail", "must_fix",
                         "版本 %s 需要设备「%s」%g h，预约契约只给出 %g h 可用机时，"
@@ -721,13 +949,33 @@ def check_availability(ad, rules):
     return out
 
 
-def check_sufficiency(ad, rules):
+def conversion_factor(rules, source, target):
+    """Amount in source units times factor yields amount in target units.
+
+    Returns None when either unit is missing/ambiguous or families cannot be compared.
+    """
+    src = _norm_unit(source)
+    tgt = _norm_unit(target)
+    if src is None or tgt is None:
+        return None
+    if is_ambiguous_unit(rules, src) or is_ambiguous_unit(rules, tgt):
+        return None
+    if src.lower() == tgt.lower():
+        return 1.0
+    a, x = _unit_family(rules, src)
+    b, y = _unit_family(rules, tgt)
+    if not a or a != b or not x or not y:
+        return None
+    return x / y
+
+
+def check_sufficiency(ad, rules, ledger=None):
     """R4: required amount vs what the contract says is on hand."""
     out = []
     con = ad["resources"]["consumables"]
     for v in ad["versions"]:
-        rep = v["requirements"].get("replicates")
-        for key, item in v["requirements"]["consumables"].items():
+        req = v["requirements"]
+        for key, item in req["consumables"].items():
             spec = con.get(key)
             if spec is None:
                 continue
@@ -737,10 +985,25 @@ def check_sufficiency(ad, rules):
                                    "耗材「%s」未给需求量，用量是否够无法判定；写入 unknowns，"
                                    "不要按 0 计。" % spec["id"], version=v["ref"]))
                 continue
-            need = q * rep if rep else q
-            deriv = ("%g x %g replicates = %g %s" % (q, rep, need, item.get("unit") or
-                                                     spec.get("unit") or "")) if rep else \
-                    ("%g %s" % (need, item.get("unit") or spec.get("unit") or ""))
+            eff_rep, inc_flag = _effective_replicates(item, req)
+            need = q * eff_rep
+            rep_note = "（includes_replicates=true，未重复乘 replicates）" if inc_flag is True else ""
+            raw_unit = item.get("unit")
+            spec_unit = spec.get("unit")
+            if _norm_unit(raw_unit) is None and _norm_unit(spec_unit) is None:
+                out.append(finding("R4_consumable_sufficiency", "skipped", "must_disclose",
+                                   "耗材「%s」需求单位与库存单位均缺失，记 not_verifiable。" % spec["id"],
+                                   version=v["ref"], consumable=spec["id"]))
+                continue
+            unit = raw_unit if _norm_unit(raw_unit) is not None else spec_unit
+            if is_ambiguous_unit(rules, unit) or is_ambiguous_unit(rules, spec_unit):
+                out.append(finding("R4_consumable_sufficiency", "skipped", "must_disclose",
+                                   "耗材「%s」单位不明确（需求 %s / 库存 %s），记 not_verifiable。"
+                                   % (spec["id"], unit, spec_unit),
+                                   version=v["ref"], consumable=spec["id"]))
+                continue
+            deriv = ("%g x %g replicates = %g %s%s" % (q, eff_rep, need, unit or "", rep_note)) \
+                if eff_rep != 1.0 else ("%g %s%s" % (need, unit or "", rep_note))
             stock = spec.get("stock")
             if stock is None:
                 out.append(finding("R4_consumable_sufficiency", "skipped", "must_disclose",
@@ -748,47 +1011,45 @@ def check_sufficiency(ad, rules):
                                    "按「需采购」处理并写入 unknowns。" % (spec["id"], deriv),
                                    version=v["ref"], derivation=deriv))
                 continue
-            ru, rmul = _unit_family(rules, item.get("unit") or spec.get("unit"))
-            su, smul = _unit_family(rules, spec.get("unit"))
-            if ru and su and ru != su:
+            factor = conversion_factor(rules, unit, spec_unit)
+            if factor is None:
                 out.append(finding("R4_consumable_sufficiency", "skipped", "must_disclose",
-                                   "耗材「%s」需求单位 %s 与库存单位 %s 不同量纲，"
-                                   "换算所需的密度/当量不在案例中；记 not_verifiable。"
-                                   % (spec["id"], item.get("unit"), spec.get("unit")),
-                                   version=v["ref"]))
+                                   "耗材「%s」需求单位 %s 与库存单位 %s 无可靠换算，记 not_verifiable。"
+                                   % (spec["id"], unit, spec_unit), version=v["ref"]))
                 continue
-            # Normalise only to decide sufficiency; report the gap back in the
-            # requirement's own unit. Reporting it in the normalised unit was a
-            # real bug: a 60 mL shortfall printed as "0.06 mL".
-            need_n, stock_n = need, stock
-            if ru and su and rmul and smul:
-                need_n, stock_n = need * rmul, stock * smul
-            if need_n > stock_n:
-                gap = (need_n - stock_n) / rmul if (ru and su and rmul) else (need_n - stock_n)
-                gap = round(gap, 6)
+            stock = stock / factor
+            if need > stock:
+                gap = round(need - stock, 6)
+                if ledger is not None:
+                    ledger.append(make_ledger_entry(
+                        v["ref"], "stock_shortfall", spec["id"],
+                        "(%g * %g) - %g" % (q, eff_rep, stock),
+                        {"qty": q, "replicates": eff_rep, "includes_replicates": inc_flag,
+                         "stock_in_req_unit": round(stock, 6), "unit": unit},
+                        gap, unit or ""))
                 lt = spec.get("lead_time_days")
                 procurable = pick(spec.get("raw") or {}, ["procurable", "可采购"])
                 deriv_full = ("required %s vs on_hand %g %s -> shortfall %g"
-                              % (deriv, stock, spec.get("unit") or "", gap))
+                              % (deriv, stock, unit or "", gap))
                 if procurable is False:
                     out.append(finding(
                         "R4_consumable_sufficiency", "fail", "must_fix",
                         "版本 %s 的耗材「%s」缺口 %g %s，且契约标明不可采购（procurable=false）。"
                         "状态是「不具备」，该版本不能按原文开工。算式：%s - %g = %g。"
-                        % (v["ref"], spec["id"], gap, spec.get("unit") or "", deriv,
+                        % (v["ref"], spec["id"], gap, unit or "", deriv,
                            stock, gap),
                         version=v["ref"], consumable=spec["id"], observed=need, limit=stock,
-                        unit=spec.get("unit"), four_state="不具备", derivation=deriv_full))
+                        unit=unit, four_state="不具备", derivation=deriv_full))
                 elif lt is None:
                     out.append(finding(
                         "R4_consumable_sufficiency", "fail", "must_disclose",
                         "版本 %s 的耗材「%s」缺口 %g %s，契约未给货期，补采是否赶得上"
                         "无法判定。状态记「需采购（货期未知）」并写入 unknowns。"
                         "算式：%s - %g = %g。"
-                        % (v["ref"], spec["id"], gap, spec.get("unit") or "", deriv,
+                        % (v["ref"], spec["id"], gap, unit or "", deriv,
                            stock, gap),
                         version=v["ref"], consumable=spec["id"], observed=need, limit=stock,
-                        unit=spec.get("unit"), four_state="需采购（货期未知）",
+                        unit=unit, four_state="需采购（货期未知）",
                         derivation=deriv_full))
                 else:
                     out.append(finding(
@@ -796,21 +1057,21 @@ def check_sufficiency(ad, rules):
                         "版本 %s 的耗材「%s」缺口 %g %s，货期 %g 天。状态是「需采购」"
                         "而不是「不具备」：该货期已计入 R5 的采购关键路径，"
                         "在 findings 写明缺口与补采时点。算式：%s - %g = %g。"
-                        % (v["ref"], spec["id"], gap, spec.get("unit") or "", lt, deriv,
+                        % (v["ref"], spec["id"], gap, unit or "", lt, deriv,
                            stock, gap),
                         version=v["ref"], consumable=spec["id"], observed=need, limit=stock,
-                        unit=spec.get("unit"), four_state="需采购", lead_time_days=lt,
+                        unit=unit, four_state="需采购", lead_time_days=lt,
                         derivation=deriv_full))
             else:
                 out.append(finding("R4_consumable_sufficiency", "pass", "must_fix",
                                    "耗材「%s」需求 %s <= 库存 %g %s（已具备）"
-                                   % (spec["id"], deriv, stock, spec.get("unit") or ""),
+                                   % (spec["id"], deriv, stock, unit or ""),
                                    version=v["ref"], observed=need, limit=stock,
                                    four_state="已具备"))
     return out
 
 
-def check_cost(ad, rules):
+def check_cost(ad, rules, ledger_out=None):
     """R1/R2/R3: line totals, version total, budget cap. No total without every operand."""
     out, totals = [], {}
     eq = ad["resources"]["equipment"]
@@ -822,16 +1083,89 @@ def check_cost(ad, rules):
         ledger, missing, total = [], [], 0.0
         for key, item in req["consumables"].items():
             spec = con.get(key)
-            q = item.get("quantity")
+            q_raw = item.get("quantity")
             price = spec.get("unit_price") if spec else None
-            if q is None or price is None:
+            if q_raw is None or price is None:
                 missing.append("耗材「%s」缺%s" % (item["id"],
-                                                 "数量" if q is None else "单价"))
+                                                 "数量" if q_raw is None else "单价"))
                 continue
-            line = q * price
+            eff_rep, inc_flag = _effective_replicates(item, req)
+            q_eff = q_raw * eff_rep
+            spec_raw = spec.get("raw") or {}
+            price_unit_raw = pick(spec_raw, ["price_unit", "pricing_unit", "计价单位"])
+            pricing_basis = str(pick(spec_raw, ["pricing_basis", "price_basis",
+                                                "price_type", "计价方式"]) or "").strip().lower()
+            item_unit_raw = item.get("unit")
+            spec_unit_raw = spec.get("unit")
+            item_unit = item_unit_raw if _norm_unit(item_unit_raw) is not None else spec_unit_raw
+            price_unit = price_unit_raw if _norm_unit(price_unit_raw) is not None else spec_unit_raw
+
+            if is_ambiguous_unit(rules, price_unit_raw) or pricing_basis in (
+                "ambiguous", "unknown", "tbd", "unclear", "pack_or_unit", "unit_or_pack",
+                "未知", "待定", "整包或单件",
+            ):
+                missing.append("耗材「%s」计价单位/方式不明确（%s），无法复算成本"
+                               % (item["id"], price_unit_raw or pricing_basis))
+                continue
+            if _norm_unit(price_unit) is None or _norm_unit(item_unit) is None:
+                missing.append("耗材「%s」缺少明确的计价单位或需求单位，无法复算成本" % item["id"])
+                continue
+            if is_ambiguous_unit(rules, item_unit):
+                missing.append("耗材「%s」需求单位不明确（%s），无法复算成本" % (item["id"], item_unit))
+                continue
+
+            is_pack_priced = pricing_basis in ("pack", "per_pack", "whole_pack", "box", "整包", "按包") \
+                or (is_pack_unit(rules, price_unit) and not is_pack_unit(rules, item_unit))
+            if is_pack_priced:
+                pack_size = num(pick(spec_raw, ["pack_size", "units_per_pack", "per_pack",
+                                                "size_per_pack", "包装规格", "每包数量"]))
+                if pack_size is None or pack_size <= 0:
+                    missing.append("耗材「%s」为整包计价（%s）但缺有效 pack_size，无法与单件需求（%s）换算"
+                                   % (item["id"], price_unit, item_unit))
+                    continue
+                pack_unit = pick(spec_raw, ["pack_unit", "base_unit", "包装单位"]) or spec_unit_raw
+                pf = conversion_factor(rules, item_unit, pack_unit)
+                if pf is None:
+                    missing.append("耗材「%s」需求单位（%s）与包装内单位（%s）无法换算"
+                                   % (item["id"], item_unit, pack_unit))
+                    continue
+                qty_in_pack = q_eff * pf
+                pack_mode = str(pick(spec_raw, ["pack_pricing_mode", "pack_rounding",
+                                                "整包取整"]) or "ceil").strip().lower()
+                if pack_mode in ("exact", "prorated", "proportional"):
+                    packs = qty_in_pack / pack_size
+                    expr = "(%g / %g) * %g" % (qty_in_pack, pack_size, price)
+                else:
+                    packs = float(math.ceil(qty_in_pack / pack_size))
+                    expr = "ceil(%g / %g) * %g" % (qty_in_pack, pack_size, price)
+                line = packs * price
+                q_display = packs
+                formula_str = "%s (%s)" % (expr, "pack_prorated" if pack_mode in ("exact", "prorated", "proportional") else "whole_pack")
+                terms = {"qty_raw": q_raw, "replicates": eff_rep, "includes_replicates": inc_flag,
+                         "qty_in_pack_unit": round(qty_in_pack, 6), "pack_size": pack_size,
+                         "packs": round(packs, 6), "unit_price": price, "price_unit": price_unit}
+            else:
+                factor = conversion_factor(rules, item_unit, price_unit)
+                if factor is None:
+                    missing.append("耗材「%s」需求单位（%s）和计价单位（%s）无法换算"
+                                   % (item["id"], item_unit, price_unit))
+                    continue
+                q_priced = q_eff * factor
+                line = q_priced * price
+                q_display = q_priced
+                expr = "%g * %g" % (q_priced, price)
+                formula_str = "%g x %g" % (q_priced, price)
+                terms = {"qty_raw": q_raw, "replicates": eff_rep, "includes_replicates": inc_flag,
+                         "factor": round(factor, 8), "qty_in_price_unit": round(q_priced, 6),
+                         "unit_price": price, "item_unit": item_unit, "price_unit": price_unit}
+
             total += line
-            ledger.append({"operand": item["id"], "formula": "%g x %g" % (q, price),
-                           "value": round(line, 4), "unit": "currency"})
+            le = make_ledger_entry(v["ref"], "line_cost", item["id"], expr, terms, line, "currency")
+            if ledger_out is not None:
+                ledger_out.append(le)
+            ledger.append({"operand": item["id"], "formula": formula_str, "expr": expr,
+                           "value": round(line, 4), "unit": "currency",
+                           "recompute_ok": le["recompute_ok"]})
             dt = item.get("declared_total")
             if dt is not None:
                 if abs(dt - line) > _tol(rules, line):
@@ -840,13 +1174,13 @@ def check_cost(ad, rules):
                         "版本 %s 耗材「%s」小计与算式不符：方案写 %g，"
                         "按契约单价复算 %g x %g = %g，差 %g。"
                         "改掉方案里的小计或说明差额来源。"
-                        % (v["ref"], item["id"], dt, q, price, line, dt - line),
+                        % (v["ref"], item["id"], dt, q_display, price, line, dt - line),
                         version=v["ref"], observed=dt, recomputed=round(line, 4),
-                        derivation="%g x %g = %g (declared %g)" % (q, price, line, dt)))
+                        derivation="%g x %g = %g (declared %g)" % (q_display, price, line, dt)))
                 else:
                     out.append(finding("R1_line_total", "pass", "must_fix",
-                                       "耗材「%s」小计 %g 与 %g x %g 一致"
-                                       % (item["id"], dt, q, price), version=v["ref"]))
+                                       "耗材「%s」小计 %g 与复算 %g 一致"
+                                       % (item["id"], dt, round(line, 4)), version=v["ref"]))
         for key, item in req["equipment_hours"].items():
             spec = eq.get(key)
             rate = spec.get("hourly_rate") if spec else None
@@ -855,9 +1189,14 @@ def check_cost(ad, rules):
                 continue
             line = item["value"] * rate
             total += line
-            ledger.append({"operand": item["id"], "formula": "%g h x %g/h"
-                                                             % (item["value"], rate),
-                           "value": round(line, 4), "unit": "currency"})
+            expr = "%g * %g" % (item["value"], rate)
+            le = make_ledger_entry(v["ref"], "line_cost", item["id"], expr,
+                                   {"hours": item["value"], "hourly_rate": rate}, line, "currency")
+            if ledger_out is not None:
+                ledger_out.append(le)
+            ledger.append({"operand": item["id"], "formula": "%g h x %g/h" % (item["value"], rate),
+                           "expr": expr, "value": round(line, 4), "unit": "currency",
+                           "recompute_ok": le["recompute_ok"]})
         lab = ad["resources"].get("labor") or {}
         if req.get("labor_days") is not None:
             if lab.get("rate_per_day") is None:
@@ -865,10 +1204,17 @@ def check_cost(ad, rules):
             else:
                 line = req["labor_days"] * lab["rate_per_day"]
                 total += line
+                expr = "%g * %g" % (req["labor_days"], lab["rate_per_day"])
+                le = make_ledger_entry(v["ref"], "line_cost", "labor", expr,
+                                       {"labor_days": req["labor_days"],
+                                        "rate_per_day": lab["rate_per_day"]}, line, "currency")
+                if ledger_out is not None:
+                    ledger_out.append(le)
                 ledger.append({"operand": "labor", "formula": "%g d x %g/d"
                                                               % (req["labor_days"],
                                                                  lab["rate_per_day"]),
-                               "value": round(line, 4), "unit": "currency"})
+                               "expr": expr, "value": round(line, 4), "unit": "currency",
+                               "recompute_ok": le["recompute_ok"]})
         if missing:
             totals[v["ref"]] = {"total_cost": NOT_REPORTED, "ledger": ledger,
                                 "missing_operands": missing}
@@ -878,6 +1224,11 @@ def check_cost(ad, rules):
                 "并且**不要**把已有条目求和当作总成本。"
                 % (v["ref"], "；".join(missing)), version=v["ref"]))
         else:
+            if ledger_out is not None and ledger:
+                sum_expr = " + ".join("%g" % l["value"] for l in ledger)
+                ledger_out.append(make_ledger_entry(
+                    v["ref"], "total_cost", "TOTAL", sum_expr,
+                    {"operands": len(ledger)}, round(total, 4), "currency"))
             totals[v["ref"]] = {"total_cost": round(total, 4), "ledger": ledger,
                                 "missing_operands": []}
             dec = pick(v.get("declared_totals") or {}, ["cost", "cost_cny", "total_cost",
@@ -928,7 +1279,7 @@ def check_cost(ad, rules):
     return out, totals
 
 
-def check_schedule(ad, rules):
+def check_schedule(ad, rules, ledger=None):
     """R5: critical path + procurement vs a stated deadline. R6: labour capacity."""
     out, sched = [], {}
     u2d = (rules.get("schedule") or {}).get("unit_to_days") or {}
@@ -989,7 +1340,16 @@ def check_schedule(ad, rules):
                 continue
             need = item.get("quantity")
             stock = spec.get("stock")
-            if need is not None and stock is not None and need <= stock:
+            raw_unit = item.get("unit")
+            spec_unit = spec.get("unit")
+            item_unit = raw_unit if _norm_unit(raw_unit) is not None else spec_unit
+            factor = conversion_factor(rules, item_unit, spec_unit)
+            if factor is None or need is None or stock is None:
+                missing.append("耗材「%s」需求与库存不可比，无法确定是否需要采购" % item["id"])
+                continue
+            eff_rep, _ = _effective_replicates(item, v["requirements"])
+            need *= factor * eff_rep
+            if need <= stock:
                 continue  # already on hand, no lead time on the critical path
             lt = spec.get("lead_time_days")
             if lt is None:
@@ -1008,6 +1368,13 @@ def check_schedule(ad, rules):
             serial = bool((rules.get("schedule") or {}).get("procurement_serial_with_execution",
                                                             True))
             total = (proc_days + exec_days) if serial else max(proc_days, exec_days)
+            if ledger is not None:
+                expr = ("%g + %g" % (proc_days, round(exec_days, 4))) if serial \
+                    else ("max(%g, %g)" % (proc_days, round(exec_days, 4)))
+                ledger.append(make_ledger_entry(
+                    v["ref"], "schedule_days", "TOTAL", expr,
+                    {"procurement_days": proc_days, "execution_days": round(exec_days, 4),
+                     "serial": serial}, round(total, 4), "day"))
             deriv = ("采购关键货期 max(%s)=%gd %s 执行 %s = %gd"
                      % (", ".join(proc_src) or "无", proc_days,
                         "+" if serial else "与并行，取 max(",
@@ -1039,6 +1406,11 @@ def check_schedule(ad, rules):
         cap_d = lab.get("days_available")
         if need_d is not None and cap_d is not None:
             if need_d > cap_d:
+                if ledger is not None:
+                    ledger.append(make_ledger_entry(
+                        v["ref"], "labor_shortfall", "labor",
+                        "%g - %g" % (need_d, cap_d),
+                        {"need_days": need_d, "cap_days": cap_d}, need_d - cap_d, "person-day"))
                 out.append(finding(
                     "R6_labor_capacity", "fail", "must_fix",
                     "版本 %s 需要 %g 人天，契约只给 %g 人天，缺口 %g。算式：%g - %g = %g。"
@@ -1190,7 +1562,7 @@ def _ethics_one(ad, rules, materials, ref):
                               "note": "材料在同一子句内否定了该项；仍属方案自述，未经审批机构确认",
                               "evidence": neg_hits[:2]})
             continue
-        approved = any(any(a in h["quote"].lower() for a in approvals) for h in hits)
+        approved = any(_has_real_approval(rules, h["quote"]) for h in hits)
         flags.append({"flag": sig["flag"], "detected": True,
                       "approval_required": sig.get("approval"),
                       "materials_required": sig.get("materials", []),
@@ -1249,13 +1621,60 @@ def resolve_locator(ad, rules, quote, locator):
     return "unresolved", "quote not found verbatim in any readable case material"
 
 
+def _extract_evidence_quote(ad, e):
+    """Resolve either verbatim `quote` or `quote_fill` phrase-based reference."""
+    if isinstance(e, str):
+        return e, None, None
+    if not isinstance(e, dict):
+        return None, None, None
+    quote = pick(e, ["quote", "text", "原文"])
+    loc = pick(e, ["locator", "source", "定位"])
+    if quote:
+        return quote, loc, None
+    phrase = pick(e, ["phrase", "短语"])
+    doc_id = pick(e, ["doc_id", "doc", "source", "locator"])
+    if phrase and doc_id and str(doc_id) in ad["materials"]:
+        res = quote_fill.resolve_quote(ad["materials"], str(doc_id), str(phrase))
+        if res.get("ok"):
+            return res["quote"], str(doc_id), res
+        return str(phrase), str(doc_id), res
+    return None, loc, None
+
+
+def verify_agent_notes(ad, review, extra_notes=None):
+    """Run quote_fill.verify_note_quote on all model-supplied notes.
+
+    Any note with quote_verified=False is downgraded to confidence='unconfirmed'.
+    """
+    raw = []
+    if isinstance(review, dict):
+        for key in ("agent_notes", "notes"):
+            vals = as_list(review.get(key))
+            raw.extend(x for x in vals if isinstance(x, dict))
+    if isinstance(extra_notes, list):
+        raw.extend(x for x in extra_notes if isinstance(x, dict))
+    elif isinstance(extra_notes, dict):
+        vals = extra_notes.get("notes") or extra_notes.get("agent_notes") or [extra_notes]
+        raw.extend(x for x in as_list(vals) if isinstance(x, dict))
+    out, unverified = [], []
+    for n in raw:
+        v = quote_fill.verify_note_quote(ad["materials"], n)
+        if not v.get("quote_verified"):
+            v["confidence"] = "unconfirmed"
+            unverified.append(v)
+        else:
+            v.setdefault("confidence", "confirmed")
+        out.append(v)
+    return out, unverified
+
+
 def check_review(ad, rules, review, det_findings):
     """V1-V7: the deliverable's own semantic invariants."""
     out = []
     cats = (rules.get("checklist") or {}).get("categories") or list(CATEGORY_LABELS)
     need_loc = set((rules.get("checklist") or {}).get("status_requiring_locator") or [])
-    approvals = [a.lower() for a in
-                 ((rules.get("checklist") or {}).get("approval_tokens") or [])]
+    quant_cats = set((rules.get("checklist") or {}).get("quantitative_categories")
+                     or ["time_and_cost", "parameter_range"])
     if review is None:
         out.append(finding("V0_review_present", "skipped", "must_disclose",
                            "未提供 review.json：本次只输出确定性层结果，status=partial。"
@@ -1298,13 +1717,13 @@ def check_review(ad, rules, review, det_findings):
             st = str(pick(item, ["status", "状态"]) or "").strip()
             ev = as_list(pick(item, ["evidence", "locators", "定位"]))
             resolved = 0
+            resolved_quotes = []
             for e in ev:
-                quote = pick(e, ["quote", "text", "原文"]) if isinstance(e, dict) else (
-                    e if isinstance(e, str) else None)
-                loc = pick(e, ["locator", "source", "定位"]) if isinstance(e, dict) else None
+                quote, loc, _ = _extract_evidence_quote(ad, e)
                 state, detail = resolve_locator(ad, rules, quote, loc)
                 if state == "resolved":
                     resolved += 1
+                    resolved_quotes.append(str(quote or ""))
                     out.append(finding("V2_locator_resolves", "pass", "must_fix",
                                        "版本 %s/%s 引文在 %s 中逐字命中"
                                        % (ref, cat, detail), version=ref))
@@ -1329,6 +1748,13 @@ def check_review(ad, rules, review, det_findings):
                 out.append(finding("V3_claim_needs_anchor", "pass", "must_fix",
                                    "版本 %s/%s 的 %s 判断有 %d 条已命中引文"
                                    % (ref, cat, st, resolved), version=ref))
+            if st == "satisfied" and resolved > 0 and cat in quant_cats:
+                if not any(re.search(r"\d|[=<>≤≥×÷±]", rq) for rq in resolved_quotes):
+                    out.append(finding(
+                        "V3b_value_or_formula_required", "fail", "must_disclose",
+                        "版本 %s 的「%s」判为 satisfied，但命中引文仅含关键词、缺少具体数值或算式；"
+                        "有效状态降级为 partial。" % (ref, CATEGORY_LABELS.get(cat, cat)),
+                        version=ref, category=cat))
             if st == "missing" and resolved > 0:
                 out.append(finding(
                     "V3a_missing_with_anchor", "fail", "must_disclose",
@@ -1340,17 +1766,19 @@ def check_review(ad, rules, review, det_findings):
             if cat == "ethics_and_safety" and st == "satisfied":
                 if (rules.get("checklist") or {}).get(
                         "ethics_may_be_satisfied_only_with_approval_token", True):
-                    txt = " ".join(norm_text(json.dumps(e, ensure_ascii=False)) for e in ev).lower()
-                    if not any(a in txt for a in approvals):
+                    raw_ev_txt = "\n".join(
+                        str(_extract_evidence_quote(ad, e)[0] or "") for e in ev
+                    )
+                    if not _has_real_approval(rules, raw_ev_txt):
                         out.append(finding(
                             "V4_ethics_needs_approval", "fail", "must_fix",
-                            "版本 %s 把伦理与安全判为 satisfied，但引文里没有批准凭据"
-                            "（批准文号/已获批/approved）。改为 needs_confirmation，"
-                            "并把审批级别与所需材料写进 confirmation_items。" % ref,
+                            "版本 %s 把伦理与安全判为 satisfied，但引文里没有非否定的批准凭据"
+                            "（批准文号/已获批/approved；仅有数字或「待审批/未提交」不构成批准）。"
+                            "改为 needs_confirmation，并把审批级别与所需材料写进 confirmation_items。" % ref,
                             version=ref, category=cat))
                     else:
                         out.append(finding("V4_ethics_needs_approval", "pass", "must_fix",
-                                           "版本 %s 伦理 satisfied 且引文含批准凭据" % ref,
+                                           "版本 %s 伦理 satisfied 且引文含非否定批准凭据" % ref,
                                            version=ref))
     # V5 verdict may not override a hard block
     blocked = {}
@@ -1480,9 +1908,13 @@ def verdicts(ad, rules, findings, review):
             verdict, basis = cond, "存在无法判定项 %s" % sorted({f["check"] for f in opens})
         else:
             verdict, basis = feas, "全部 must_fix 检查通过，且无 unknowns"
+        dom_blocks = [f for f in blocks if f["check"] == "D1_parameter_in_domain"]
+        dom_tag = (rules.get("verdicts") or {}).get("domain_blocked", "not_feasible_under_domain") \
+            if dom_blocks else "in_domain_or_unbounded"
         per.append({
             "ref": ref,
             "verdict_deterministic": verdict,
+            "domain_status": dom_tag,
             "verdict_basis": basis,
             "verdict_from_review": model_verdict or None,
             "verdict_agrees": (model_verdict == verdict) if model_verdict else None,
@@ -1498,7 +1930,8 @@ def verdicts(ad, rules, findings, review):
 
 
 def assemble(ad, rules, findings, report, per_version, totals, sched, domain_table,
-             ethics_flags, review, rules_path):
+             ethics_flags, review, rules_path, arith_ledger=None, agent_notes=None,
+             unverified_notes=None):
     unknowns, uncertainty = [], []
     for f in report["must_disclose"]:
         entry = {"check": f["check"], "item": f["message"]}
@@ -1555,6 +1988,7 @@ def assemble(ad, rules, findings, report, per_version, totals, sched, domain_tab
         "arithmetic": {
             "cost": totals,
             "schedule": sched,
+            "ledger": arith_ledger or [],
             "not_reported_policy": "任一操作数缺失时不输出总值，改写 NOT_REPORTED 并进 unknowns",
         },
         "parameter_domains": domain_table,
@@ -1592,6 +2026,17 @@ def assemble(ad, rules, findings, report, per_version, totals, sched, domain_tab
         for c in as_list(pick(review, ["change_log"])):
             if isinstance(c, str):
                 result["change_log"].append(c)
+    if agent_notes:
+        result["agent_notes"] = agent_notes
+    for un in (unverified_notes or []):
+        uncertainty.append({
+            "check": "M3_note_quote_unverified",
+            "item": "模型补注未通过逐字引文核验，置信度已自动降级为 unconfirmed：%s"
+                    % str(un.get("note") or un.get("claim") or un.get("phrase") or un.get("quote") or "")[:120],
+        })
+    need_loc = set((rules.get("checklist") or {}).get("status_requiring_locator") or [])
+    quant_cats = set((rules.get("checklist") or {}).get("quantitative_categories")
+                     or ["time_and_cost", "parameter_range"])
     flat = []
     for rv in as_list(pick(review or {}, ["versions", "per_version", "reviews"])):
         if not isinstance(rv, dict):
@@ -1601,18 +2046,37 @@ def assemble(ad, rules, findings, report, per_version, totals, sched, domain_tab
             if not isinstance(item, dict):
                 continue
             cat = pick(item, ["category", "id"]) or ""
+            claimed_st = str(pick(item, ["status"]) or "").strip()
             ev_out = []
+            resolved_quotes = []
             for e in as_list(pick(item, ["evidence", "locators"])):
-                quote = pick(e, ["quote", "text"]) if isinstance(e, dict) else (
-                    e if isinstance(e, str) else None)
-                loc = pick(e, ["locator", "source"]) if isinstance(e, dict) else None
+                quote, loc, qf_res = _extract_evidence_quote(ad, e)
                 state, detail = resolve_locator(ad, rules, quote, loc)
-                ev_out.append({"quote": quote, "locator": loc,
-                               "verbatim_match": state, "matched_in": detail})
+                qv = (state == "resolved")
+                if qv:
+                    resolved_quotes.append(str(quote or ""))
+                ev_rec = {"quote": quote, "locator": loc,
+                          "verbatim_match": state, "matched_in": detail,
+                          "quote_verified": qv,
+                          "confidence": "confirmed" if qv else "unconfirmed"}
+                if qf_res and qf_res.get("ok"):
+                    ev_rec["start"] = qf_res.get("start")
+                    ev_rec["end"] = qf_res.get("end")
+                ev_out.append(ev_rec)
+            eff_st = claimed_st
+            if claimed_st in need_loc and not resolved_quotes:
+                eff_st = "missing"
+            elif claimed_st == "satisfied" and cat in quant_cats and resolved_quotes:
+                if not any(re.search(r"\d|[=<>≤≥×÷±]", rq) for rq in resolved_quotes):
+                    eff_st = "partial"
+            elif cat == "ethics_and_safety" and claimed_st == "satisfied":
+                if not _has_real_approval(rules, "\n".join(resolved_quotes)):
+                    eff_st = "needs_confirmation"
             flat.append({
                 "version": ref, "category": cat,
                 "category_zh": CATEGORY_LABELS.get(cat, cat),
-                "status": pick(item, ["status"]),
+                "status": claimed_st,
+                "effective_status": eff_st,
                 "evidence": ev_out,
                 "findings": as_list(pick(item, ["findings"])),
                 "conditions": as_list(pick(item, ["conditions"])),
@@ -1824,17 +2288,18 @@ def brief(ad, probe, report, out_path):
 # ---------------------------------------------------------------------------
 def run_deterministic(ad, rules):
     findings = []
-    findings += check_availability(ad, rules)
-    findings += check_sufficiency(ad, rules)
-    cost_f, totals = check_cost(ad, rules)
+    arith_ledger = []
+    findings += check_availability(ad, rules, ledger=arith_ledger)
+    findings += check_sufficiency(ad, rules, ledger=arith_ledger)
+    cost_f, totals = check_cost(ad, rules, ledger_out=arith_ledger)
     findings += cost_f
-    sched_f, sched = check_schedule(ad, rules)
+    sched_f, sched = check_schedule(ad, rules, ledger=arith_ledger)
     findings += sched_f
     dom_f, domain_table = check_domains(ad, rules)
     findings += dom_f
     eth_f, ethics_flags = check_ethics(ad, rules)
     findings += eth_f
-    return findings, totals, sched, domain_table, ethics_flags
+    return findings, totals, sched, domain_table, ethics_flags, arith_ledger
 
 
 def safe_markdown(path, result):
@@ -1860,119 +2325,204 @@ def write_json(path, obj):
         fh.write("\n")
 
 
-def cmd_scan(args):
-    rules, rules_path = load_rules(args.rules)
-    probe = preflight(args.input, args.work, args.output, rules_path)
-    if not probe["case_readable"]:
-        res = {"case_id": None, "status": "blocked",
-               "status_reason": "输入案例不可读：%s" % args.input,
-               "skill": {"name": "experiment-plan-feasibility-audit", "version": SKILL_VERSION},
-               "generated_at": now_utc(), "preflight": probe,
-               "unknowns": ["未读到 /input/case.json，未作任何推断"], "uncertainty": [],
-               "sources": [], "change_log": ["scan: input unreadable"]}
-        write_json(os.path.join(args.output, "result.json"), res)
-        print("PREFLIGHT FAILED: %s" % probe["problems"])
-        return 0
+def _finalize_outputs(input_path, output_dir, result, companion_paths, engine_cmd):
+    """Seal companion artifacts with SHA-256 and run attach_meta post-processor."""
+    out_p = Path(output_dir)
+    out_p.mkdir(parents=True, exist_ok=True)
+    contract_utils.seal_artifacts(result, companion_paths)
+    write_json(str(out_p / "result.json"), result)
+    inp_dir = Path(input_path).resolve().parent if input_path else out_p
+    if inp_dir == out_p.resolve():
+        inp_dir = Path(input_path).resolve() if input_path and os.path.isdir(input_path) else out_p
     try:
-        case = load_json(args.input)
-    except (OSError, ValueError) as exc:
-        res = {"case_id": None, "status": "blocked",
-               "status_reason": "案例不是合法 JSON：%s: %s" % (type(exc).__name__, exc),
-               "skill": {"name": "experiment-plan-feasibility-audit", "version": SKILL_VERSION},
-               "generated_at": now_utc(), "preflight": probe,
-               "unknowns": ["案例解析失败，未作任何推断"], "uncertainty": [], "sources": [],
-               "change_log": ["scan: case not valid JSON"]}
-        write_json(os.path.join(args.output, "result.json"), res)
-        print("CASE NOT PARSEABLE: %s: %s" % (type(exc).__name__, exc))
+        attach_meta.attach(inp_dir, out_p, engine_cmd=engine_cmd)
+    except Exception as exc:  # noqa: BLE001 - post-processor must never crash exit 0
+        sys.stderr.write("attach_meta warning: %s: %s\n" % (type(exc).__name__, exc))
+
+
+def cmd_scan(args):
+    engine_cmd = "review_plan.py scan --input %s --output %s" % (args.input, args.output)
+    try:
+        rules, rules_path = load_rules(args.rules)
+        probe = preflight(args.input, args.work, args.output, rules_path)
+        if not probe["case_readable"]:
+            res = {"case_id": None, "status": "blocked",
+                   "status_reason": "输入案例不可读：%s" % args.input,
+                   "skill": {"name": "experiment-plan-feasibility-audit", "version": SKILL_VERSION},
+                   "generated_at": now_utc(), "preflight": probe,
+                   "unknowns": ["未读到 /input/case.json，未作任何推断"], "uncertainty": [],
+                   "sources": [], "change_log": ["scan: input unreadable"]}
+            _finalize_outputs(args.input, args.output, res, {}, engine_cmd)
+            print("PREFLIGHT FAILED: %s" % probe["problems"])
+            return 0
+        try:
+            case = load_json(args.input)
+        except (OSError, ValueError) as exc:
+            res = {"case_id": None, "status": "blocked",
+                   "status_reason": "案例不是合法 JSON：%s: %s" % (type(exc).__name__, exc),
+                   "skill": {"name": "experiment-plan-feasibility-audit", "version": SKILL_VERSION},
+                   "generated_at": now_utc(), "preflight": probe,
+                   "unknowns": ["案例解析失败，未作任何推断"], "uncertainty": [], "sources": [],
+                   "change_log": ["scan: case not valid JSON"]}
+            _finalize_outputs(args.input, args.output, res, {}, engine_cmd)
+            print("CASE NOT PARSEABLE: %s: %s" % (type(exc).__name__, exc))
+            return 0
+        if not isinstance(case, dict):
+            res = {"case_id": None, "status": "blocked",
+                   "status_reason": "案例顶层 JSON 必须是对象，实际为 %s" % type(case).__name__,
+                   "skill": {"name": "experiment-plan-feasibility-audit", "version": SKILL_VERSION},
+                   "generated_at": now_utc(), "preflight": probe,
+                   "unknowns": ["案例顶层结构非法，未作任何推断"], "uncertainty": [], "sources": [],
+                   "change_log": ["scan: case root not object"]}
+            _finalize_outputs(args.input, args.output, res, {}, engine_cmd)
+            print("CASE ROOT NOT OBJECT: %s" % type(case).__name__)
+            return 0
+        ad = adapt(case, args.input, args.task)
+        findings, totals, sched, domain_table, ethics_flags, arith_ledger = run_deterministic(ad, rules)
+        report = gate_report(findings)
+        per_version = verdicts(ad, rules, findings, None)
+        result = assemble(ad, rules, findings, report, per_version, totals, sched,
+                          domain_table, ethics_flags, None, rules_path,
+                          arith_ledger=arith_ledger)
+        result["preflight"] = probe
+        # honest partial deliverable written before any model budget is spent
+        md_path = os.path.join(args.output, "review.md")
+        write_json(os.path.join(args.output, "result.json"), result)
+        safe_markdown(md_path, result)
+        scan_path = os.path.join(args.work, "scan.json")
+        write_json(scan_path,
+                   {"input_profile": result["input_profile"], "constraints": ad["constraints"],
+                    "versions": [{k: v[k] for k in ("ref", "plan_id", "version", "requirements",
+                                                    "parameters", "declared_totals", "steps")}
+                                 for v in ad["versions"]],
+                    "deterministic_findings": findings,
+                    "arithmetic_ledger": arith_ledger})
+        _finalize_outputs(args.input, args.output, result, {"review.md": Path(md_path)}, engine_cmd)
+        skel_path = os.path.join(args.work, "review.skeleton.json")
+        write_json(skel_path, review_skeleton(ad, rules))
+        print(brief(ad, probe, report, skel_path))
         return 0
-    ad = adapt(case, args.input, args.task)
-    findings, totals, sched, domain_table, ethics_flags = run_deterministic(ad, rules)
-    report = gate_report(findings)
-    per_version = verdicts(ad, rules, findings, None)
-    result = assemble(ad, rules, findings, report, per_version, totals, sched,
-                      domain_table, ethics_flags, None, rules_path)
-    result["preflight"] = probe
-    # honest partial deliverable written before any model budget is spent
-    write_json(os.path.join(args.output, "result.json"), result)
-    safe_markdown(os.path.join(args.output, "review.md"), result)
-    write_json(os.path.join(args.work, "scan.json"),
-               {"input_profile": result["input_profile"], "constraints": ad["constraints"],
-                "versions": [{k: v[k] for k in ("ref", "plan_id", "version", "requirements",
-                                                "parameters", "declared_totals", "steps")}
-                             for v in ad["versions"]],
-                "deterministic_findings": findings})
-    skel_path = os.path.join(args.work, "review.skeleton.json")
-    write_json(skel_path, review_skeleton(ad, rules))
-    print(brief(ad, probe, report, skel_path))
-    return 0
+    except Exception as exc:  # noqa: BLE001 - always exit 0 with valid result.json
+        res = {"case_id": None, "status": "failed",
+               "status_reason": "运行异常（%s: %s）；已捕获并落盘" % (type(exc).__name__, exc),
+               "error_type": type(exc).__name__, "error_message": str(exc),
+               "skill": {"name": "experiment-plan-feasibility-audit", "version": SKILL_VERSION},
+               "generated_at": now_utc(), "unknowns": ["scan 执行异常"], "uncertainty": [],
+               "sources": [], "change_log": ["scan: exception %s" % type(exc).__name__]}
+        try:
+            write_json(os.path.join(args.output, "result.json"), res)
+        except OSError:
+            pass
+        print("SCAN FAILED SAFELY: %s: %s" % (type(exc).__name__, exc))
+        return 0
 
 
 def cmd_audit(args):
-    rules, rules_path = load_rules(args.rules)
-    probe = preflight(args.input, args.work, args.output, rules_path)
+    engine_cmd = "review_plan.py audit --input %s --output %s" % (args.input, args.output)
     try:
-        case = load_json(args.input)
-    except (OSError, ValueError) as exc:
-        res = {"case_id": None, "status": "blocked",
-               "status_reason": "案例不可读或非合法 JSON：%s: %s" % (type(exc).__name__, exc),
-               "generated_at": now_utc(), "preflight": probe, "unknowns": [], "uncertainty": [],
-               "sources": [], "change_log": ["audit: case unreadable"]}
-        write_json(os.path.join(args.output, "result.json"), res)
-        print("CASE NOT PARSEABLE: %s" % exc)
-        return 0
-    review, review_note = None, None
-    if args.review:
+        rules, rules_path = load_rules(args.rules)
+        probe = preflight(args.input, args.work, args.output, rules_path)
         try:
-            review = load_json(args.review)
+            case = load_json(args.input)
         except (OSError, ValueError) as exc:
-            review_note = "review.json 不可用（%s: %s）；只输出确定性层结果" % (
-                type(exc).__name__, exc)
-    ad = adapt(case, args.input, args.task)
-    findings, totals, sched, domain_table, ethics_flags = run_deterministic(ad, rules)
-    findings += check_review(ad, rules, review, findings)
-    report = gate_report(findings)
-    per_version = verdicts(ad, rules, findings, review)
-    result = assemble(ad, rules, findings, report, per_version, totals, sched,
-                      domain_table, ethics_flags, review, rules_path)
-    result["preflight"] = probe
-    if review_note:
-        result["unknowns"].append(review_note)
-        result["uncertainty"].append({"check": "V0_review_present", "item": review_note})
-    write_json(os.path.join(args.output, "result.json"), result)
-    safe_markdown(os.path.join(args.output, "review.md"), result)
-    write_json(os.path.join(args.work, "validation_report.json"),
-               {"generated_at": now_utc(), "rules_version": rules.get("rules_version"),
-                "summary": {k: report[k] for k in
-                            ("checks_run", "distinct_checks", "all_must_fix_pass",
-                             "skipped_count")},
-                "by_check": report["by_check"],
-                "must_fix_failed": report["must_fix_failed"],
-                "must_disclose": report["must_disclose"]})
-    print("=" * 78)
-    print("AUDIT  status=%s  deliverable_integrity_pass=%s"
-          % (result["status"], report["deliverable_integrity_pass"]))
-    print("       checks=%d (%d distinct)  plan_blocking=%d  unknowns=%d"
-          % (report["checks_run"], report["distinct_checks"],
-             len(report["plan_blocking_findings"]), len(result["unknowns"])))
-    if report["integrity_failed"]:
+            res = {"case_id": None, "status": "blocked",
+                   "status_reason": "案例不可读或非合法 JSON：%s: %s" % (type(exc).__name__, exc),
+                   "generated_at": now_utc(), "preflight": probe, "unknowns": [], "uncertainty": [],
+                   "sources": [], "change_log": ["audit: case unreadable"]}
+            _finalize_outputs(args.input, args.output, res, {}, engine_cmd)
+            print("CASE NOT PARSEABLE: %s" % exc)
+            return 0
+        if not isinstance(case, dict):
+            res = {"case_id": None, "status": "blocked",
+                   "status_reason": "案例顶层 JSON 必须是对象，实际为 %s" % type(case).__name__,
+                   "generated_at": now_utc(), "preflight": probe, "unknowns": [], "uncertainty": [],
+                   "sources": [], "change_log": ["audit: case root not object"]}
+            _finalize_outputs(args.input, args.output, res, {}, engine_cmd)
+            print("CASE ROOT NOT OBJECT: %s" % type(case).__name__)
+            return 0
+        review, review_note = None, None
+        if args.review:
+            try:
+                review = load_json(args.review)
+                if not isinstance(review, dict):
+                    review_note = "review.json 顶层不是对象（%s）；只输出确定性层结果" % type(review).__name__
+                    review = None
+            except (OSError, ValueError) as exc:
+                review_note = "review.json 不可用（%s: %s）；只输出确定性层结果" % (
+                    type(exc).__name__, exc)
+        extra_notes, notes_err = None, None
+        if getattr(args, "notes", None):
+            try:
+                extra_notes = load_json(args.notes)
+            except (OSError, ValueError) as exc:
+                notes_err = "notes 文件不可用（%s: %s）" % (type(exc).__name__, exc)
+        ad = adapt(case, args.input, args.task)
+        findings, totals, sched, domain_table, ethics_flags, arith_ledger = run_deterministic(ad, rules)
+        findings += check_review(ad, rules, review, findings)
+        agent_notes, unverified_notes = verify_agent_notes(ad, review, extra_notes)
+        report = gate_report(findings)
+        per_version = verdicts(ad, rules, findings, review)
+        result = assemble(ad, rules, findings, report, per_version, totals, sched,
+                          domain_table, ethics_flags, review, rules_path,
+                          arith_ledger=arith_ledger, agent_notes=agent_notes,
+                          unverified_notes=unverified_notes)
+        result["preflight"] = probe
+        if review_note:
+            result["unknowns"].append(review_note)
+            result["uncertainty"].append({"check": "V0_review_present", "item": review_note})
+        if notes_err:
+            result["unknowns"].append(notes_err)
+            result["uncertainty"].append({"check": "M3_note_quote_unverified", "item": notes_err})
+        md_path = os.path.join(args.output, "review.md")
+        write_json(os.path.join(args.output, "result.json"), result)
+        safe_markdown(md_path, result)
+        write_json(os.path.join(args.work, "validation_report.json"),
+                   {"generated_at": now_utc(), "rules_version": rules.get("rules_version"),
+                    "summary": {k: report[k] for k in
+                                ("checks_run", "distinct_checks", "all_must_fix_pass",
+                                 "skipped_count")},
+                    "by_check": report["by_check"],
+                    "must_fix_failed": report["must_fix_failed"],
+                    "must_disclose": report["must_disclose"]})
+        _finalize_outputs(args.input, args.output, result, {"review.md": Path(md_path)}, engine_cmd)
+        print("=" * 78)
+        print("AUDIT  status=%s  deliverable_integrity_pass=%s"
+              % (result["status"], report["deliverable_integrity_pass"]))
+        print("       checks=%d (%d distinct)  plan_blocking=%d  unknowns=%d"
+              % (report["checks_run"], report["distinct_checks"],
+                 len(report["plan_blocking_findings"]), len(result["unknowns"])))
+        if report["integrity_failed"]:
+            print("-" * 78)
+            print("REPAIR LIST - your deliverable is not yet valid. Fix these and re-run")
+            print("audit; a usable partial result.json is already written either way.")
+            for i, f in enumerate(report["integrity_failed"], 1):
+                print("%2d. [%s] %s" % (i, f["check"], f["message"]))
+        else:
+            print("       deliverable integrity: all V* checks pass, nothing to repair")
+        if report["plan_blocking_findings"]:
+            print("-" * 78)
+            print("BLOCKING FINDINGS ABOUT THE PLAN - these are the review's conclusions,")
+            print("not errors in your output. Each must appear in the version's conditions.")
+            for i, f in enumerate(report["plan_blocking_findings"], 1):
+                print("%2d. [%s] %s" % (i, f["check"], f["message"]))
         print("-" * 78)
-        print("REPAIR LIST - your deliverable is not yet valid. Fix these and re-run")
-        print("audit; a usable partial result.json is already written either way.")
-        for i, f in enumerate(report["integrity_failed"], 1):
-            print("%2d. [%s] %s" % (i, f["check"], f["message"]))
-    else:
-        print("       deliverable integrity: all V* checks pass, nothing to repair")
-    if report["plan_blocking_findings"]:
-        print("-" * 78)
-        print("BLOCKING FINDINGS ABOUT THE PLAN - these are the review's conclusions,")
-        print("not errors in your output. Each must appear in the version's conditions.")
-        for i, f in enumerate(report["plan_blocking_findings"], 1):
-            print("%2d. [%s] %s" % (i, f["check"], f["message"]))
-    print("-" * 78)
-    print("wrote %s and %s" % (os.path.join(args.output, "result.json"),
-                               os.path.join(args.output, "review.md")))
-    print("=" * 78)
-    return 0
+        print("wrote %s and %s" % (os.path.join(args.output, "result.json"),
+                                   os.path.join(args.output, "review.md")))
+        print("=" * 78)
+        return 0
+    except Exception as exc:  # noqa: BLE001 - always exit 0 with valid result.json
+        res = {"case_id": None, "status": "failed",
+               "status_reason": "运行异常（%s: %s）；已捕获并落盘" % (type(exc).__name__, exc),
+               "error_type": type(exc).__name__, "error_message": str(exc),
+               "skill": {"name": "experiment-plan-feasibility-audit", "version": SKILL_VERSION},
+               "generated_at": now_utc(), "unknowns": ["audit 执行异常"], "uncertainty": [],
+               "sources": [], "change_log": ["audit: exception %s" % type(exc).__name__]}
+        try:
+            write_json(os.path.join(args.output, "result.json"), res)
+        except OSError:
+            pass
+        print("AUDIT FAILED SAFELY: %s: %s" % (type(exc).__name__, exc))
+        return 0
 
 
 def main(argv=None):
@@ -1988,6 +2538,7 @@ def main(argv=None):
         p.add_argument("--rules", default=None, help="override rules/feasibility_rules.json")
         if name == "audit":
             p.add_argument("--review", default=None, help="the model's review.json")
+            p.add_argument("--notes", default=None, help="optional agent_notes.json for quote verification")
         p.set_defaults(fn=fn)
     args = ap.parse_args(argv)
     return args.fn(args)

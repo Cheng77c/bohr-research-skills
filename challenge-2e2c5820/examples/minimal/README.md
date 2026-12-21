@@ -6,9 +6,11 @@ levels, the lead times, the booking capacity and the approval states were all
 constructed by the author to exercise the interface. They must not be cited as
 real quotations or as the real state of any laboratory.
 
-The example does, however, show a genuine run: `result.illustrative.json` is
-the byte-for-byte output of the commands below, with only the host paths inside
-`preflight` replaced by `<SKILL_DIR>`.
+The example also includes a compact excerpt: `result.illustrative.json` shows
+the top-level schema and representative entries produced by the commands below
+(trimmed under 10 KB to avoid bloating the Skill package). Run the commands to
+generate the full `result.json`, `review.md`, `inventory.tsv`, and
+`repro_manifest.json`.
 
 ## Files
 

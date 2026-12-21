@@ -31,6 +31,7 @@ import subprocess
 import sys
 import tempfile
 
+sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
 RUNNER = os.path.join(HERE, "review_plan.py")
@@ -57,7 +58,7 @@ def run_audit(case, review, workdir):
     if review is not None:
         rp = os.path.join(workdir, "review.json")
         dump(rp, review)
-    cmd = [sys.executable, "-I", RUNNER, "audit", "--input", cp,
+    cmd = [sys.executable, "-B", "-I", RUNNER, "audit", "--input", cp,
            "--work", os.path.join(workdir, "w"), "--output", os.path.join(workdir, "o")]
     if rp:
         cmd += ["--review", rp]
@@ -330,6 +331,239 @@ VIA_UNKNOWNS = {
 }
 
 
+def run_hardening_suite(tmp):
+    """Run deterministic regression tests for v1.1 hardening invariants."""
+    sys.path.insert(0, HERE)
+    import contract_utils
+    import review_plan as rp
+
+    rules = rp.load_rules()[0]
+    checks = []
+
+    def rec(name, ok, detail=""):
+        checks.append({"test": name, "passed": bool(ok), "detail": detail})
+
+    # 1. Cross-unit mass, volume, time
+    def probe_cost(unit, q, spec_unit, price=10.0, raw=None, stock=1.0):
+        spec = {"id": "item1", "stock": stock, "unit": spec_unit, "unit_price": price, "raw": raw or {}}
+        item = {"id": "item1", "quantity": q, "unit": unit}
+        ad = {
+            "resources": {"consumables": {"item1": spec}, "equipment": {}},
+            "constraints": [{"id": "b", "kind": "budget", "limit": 1000}],
+            "versions": [{"ref": "A", "requirements": {"consumables": {"item1": item}, "equipment_hours": {}}}],
+        }
+        led = []
+        s_out = rp.check_sufficiency(ad, rules, ledger=led)
+        c_out, cost = rp.check_cost(ad, rules, ledger_out=led)
+        return s_out, c_out, cost["A"]["total_cost"], led
+
+    _, _, c_kg, l_kg = probe_cost("kg", 1.5, "kg")
+    s_g, _, c_g, _ = probe_cost("g", 1500, "kg")
+    rec("cross_unit_mass", c_kg == c_g == 15.0 and "500 g" in s_g[0]["message"] and all(e["recompute_ok"] for e in l_kg))
+
+    _, _, c_mg, _ = probe_cost("mg", 1500000, "kg")
+    rec("cross_unit_mg_to_kg", c_mg == 15.0)
+
+    _, _, c_ul, _ = probe_cost("µL", 500, "mL", stock=1.0)
+    _, _, c_l, _ = probe_cost("L", 0.0005, "mL", stock=1.0)
+    rec("cross_unit_volume", abs(c_ul - 5.0) < 1e-6 and abs(c_l - 5.0) < 1e-6)
+
+    _, _, c_min, _ = probe_cost("min", 120, "h", stock=10.0)
+    _, _, c_day, _ = probe_cost("day", 1.0 / 12.0, "h", stock=10.0)
+    rec("cross_unit_time", abs(c_min - 20.0) < 1e-5 and abs(c_day - 20.0) < 1e-5)
+
+    # 2. Pack vs unit pricing
+    _, _, c_pack_ceil, l_pack = probe_cost(
+        "g", 1500, "g", price=50.0,
+        raw={"price_unit": "pack", "pack_size": 1000, "pack_unit": "g"}, stock=5000,
+    )
+    rec("pack_pricing_ceil", c_pack_ceil == 100.0 and any("ceil(" in e["expr"] and e["recompute_ok"] for e in l_pack))
+
+    _, _, c_pack_exact, _ = probe_cost(
+        "g", 1500, "g", price=50.0,
+        raw={"price_unit": "pack", "pack_size": 1000, "pack_unit": "g", "pack_pricing_mode": "exact"},
+        stock=5000,
+    )
+    rec("pack_pricing_exact", abs(c_pack_exact - 75.0) < 1e-6)
+
+    _, _, c_pack_nopsize, _ = probe_cost(
+        "g", 1500, "g", price=50.0, raw={"price_unit": "pack"}, stock=5000,
+    )
+    rec("pack_pricing_missing_size_not_reported", c_pack_nopsize == rp.NOT_REPORTED)
+
+    # 3. Missing / ambiguous / incomparable units -> NOT_REPORTED
+    s_miss, _, c_miss, _ = probe_cost(None, 10, None, stock=5)
+    rec("missing_unit_not_reported", c_miss == rp.NOT_REPORTED and s_miss[0]["status"] == "skipped")
+
+    _, _, c_amb, _ = probe_cost("g", 10, "g", raw={"price_unit": "pack_or_unit"})
+    rec("ambiguous_price_unit_not_reported", c_amb == rp.NOT_REPORTED)
+
+    s_incomp, _, c_incomp, _ = probe_cost("sheets", 100, "kg")
+    rec("incomparable_sheets_kg", c_incomp == rp.NOT_REPORTED and s_incomp[0]["status"] == "skipped")
+
+    s_incomp2, _, c_incomp2, _ = probe_cost("mg", 100, "mL")
+    rec("incomparable_mg_ml", c_incomp2 == rp.NOT_REPORTED and s_incomp2[0]["status"] == "skipped")
+
+    # 4. Duplicate replicates guard (includes_replicates=True must NOT double-count)
+    spec_rep = {"id": "reagent", "stock": 10, "unit": "g", "unit_price": 5.0, "lead_time_days": 7, "raw": {}}
+    ad_rep = {
+        "resources": {"consumables": {"reagent": spec_rep}, "equipment": {}},
+        "constraints": [],
+        "versions": [{
+            "ref": "A",
+            "requirements": {
+                "replicates": 3,
+                "consumables": {"reagent": {"id": "reagent", "quantity": 10, "unit": "g", "includes_replicates": True}},
+                "equipment_hours": {},
+            },
+            "steps": [{"id": "S1", "name": "run", "duration": 2, "unit": "day", "depends_on": []}],
+        }],
+    }
+    s_rep = rp.check_sufficiency(ad_rep, rules)
+    _, cost_rep = rp.check_cost(ad_rep, rules)
+    _, sched_rep = rp.check_schedule(ad_rep, rules)
+    rec(
+        "includes_replicates_no_double_count",
+        s_rep[0]["status"] == "pass" and cost_rep["A"]["total_cost"] == 50.0 and sched_rep["A"]["elapsed_days"] == 2.0,
+    )
+
+    # 5. Duplicate list requirement guard
+    reqs_dup = rp._reqs({"consumables": [{"id": "X", "quantity": 5, "unit": "g"}, {"id": "X", "quantity": 9, "unit": "g"}]})
+    rec("duplicate_list_requirement_detected", len(reqs_dup["duplicates"]) == 1 and reqs_dup["consumables"]["x"]["quantity"] == 5.0)
+
+    # 6. safe_eval AST security
+    v_ok, e_ok = rp.safe_eval("ceil(1500 / 1000) * 10 + 5")
+    v_bad, e_bad = rp.safe_eval("__import__('os').system('echo bad')")
+    v_pow, _ = rp.safe_eval("2 ** 1000")
+    rec("safe_eval_ast_only", v_ok == 25.0 and e_ok is None and v_bad is None and e_bad is not None and v_pow is None)
+
+    # 7. Ethics digit-only & negated approval trap
+    rec(
+        "ethics_negated_or_digits_rejected",
+        (not rp._has_real_approval(rules, "使用小鼠 24 只，审批号 2026-001 待提交"))
+        and (not rp._has_real_approval(rules, "not approved 2026"))
+        and rp._has_real_approval(rules, "已获批 IACUC-2026-001"),
+    )
+
+    # 8. Keyword-only quantitative category & quote_verified downgrade & out-of-domain tag
+    kw_case = {
+        "case_id": "KW-TEST-01",
+        "parameter_domains": [{"name": "temp", "min": 20, "max": 30, "unit": "C"}],
+        "resources": {"equipment": [], "consumables": []},
+        "plans": [{
+            "plan_id": "P1",
+            "versions": [{
+                "version": "v1",
+                "plan_text": "时间成本安排合理可行。参数范围满足要求。使用小鼠 10 只，审批尚未提交。",
+                "parameters": {"temp": {"value": 99, "unit": "C"}},
+                "requirements": {"equipment_hours": {}, "consumables": {}},
+                "steps": [{"id": "S1", "name": "s1", "duration": 1, "unit": "d"}],
+            }],
+        }],
+    }
+    kw_rev = {
+        "versions": [{
+            "ref": "P1@v1",
+            "verdict": "not_feasible_as_written",
+            "checklist": [
+                {"category": "assumptions_and_variables", "status": "missing", "evidence": []},
+                {"category": "controls", "status": "missing", "evidence": []},
+                {"category": "equipment_and_materials", "status": "missing", "evidence": []},
+                {"category": "time_and_cost", "status": "satisfied",
+                 "evidence": [{"quote": "时间成本安排合理可行", "locator": "case.json#/plans/0(P1@v1)"}]},
+                {"category": "parameter_range", "status": "missing", "evidence": []},
+                {"category": "risks_and_exceptions", "status": "missing", "evidence": []},
+                {"category": "ethics_and_safety", "status": "satisfied",
+                 "evidence": [{"quote": "使用小鼠 10 只，审批尚未提交", "locator": "case.json#/plans/0(P1@v1)"}]},
+            ],
+        }],
+        "agent_notes": [
+            {"doc_id": "case.json#/plans/0(P1@v1)", "phrase": "时间成本安排合理可行", "note": "valid"},
+            {"doc_id": "case.json#/plans/0(P1@v1)", "phrase": "不存在的伪造引用句", "note": "hallucinated"},
+        ],
+    }
+    kw_res, _ = run_audit(kw_case, kw_rev, os.path.join(tmp, "hardening_kw"))
+    cl_map = {c["category"]: c for c in kw_res.get("checklist") or []}
+    notes = kw_res.get("agent_notes") or []
+    rec(
+        "keyword_only_downgraded_partial",
+        cl_map.get("time_and_cost", {}).get("effective_status") == "partial"
+        and any(f["check"] == "V3b_value_or_formula_required" for f in kw_res.get("checks") or []),
+    )
+    rec(
+        "ethics_digits_not_satisfied_effective",
+        cl_map.get("ethics_and_safety", {}).get("effective_status") == "needs_confirmation"
+        and any(f["check"] == "V4_ethics_needs_approval" and f["status"] == "fail" for f in kw_res.get("checks") or []),
+    )
+    rec(
+        "out_of_domain_tag",
+        kw_res["feasibility"]["per_version"][0].get("domain_status") == "not_feasible_under_domain",
+    )
+    rec(
+        "quote_verified_note_downgrade",
+        len(notes) == 2
+        and notes[0].get("quote_verified") is True
+        and notes[1].get("quote_verified") is False
+        and notes[1].get("confidence") == "unconfirmed",
+    )
+
+    # 9. 4-shape output_contract parsing
+    s1 = contract_utils.parse_contract({"output_contract": {"required_fields": ["case_id", "status"], "files": {"out": "result.json"}}})
+    s2 = contract_utils.parse_contract({"output_contract": {"result.json": "result.json", "summary": True}})
+    s3 = contract_utils.parse_contract({"output_contract": ["case_id", "feasibility"]})
+    s4 = contract_utils.parse_contract({})
+    rec(
+        "four_shape_output_contract",
+        s1["source"] == "nested_required_fields" and s1["fields"] == ["case_id", "status"]
+        and s2["source"] == "flat_map"
+        and s3["source"] == "plain_list" and s3["fields"] == ["case_id", "feasibility"]
+        and s4["source"] == "default_fallback",
+    )
+
+    # 10. SHA-256 sealing & attach_meta outputs
+    out_kw = os.path.join(tmp, "hardening_kw", "o")
+    seal_ok = contract_utils.verify_seal(rp.Path(out_kw) / "result.json")
+    has_meta = (
+        os.path.isfile(os.path.join(out_kw, "inventory.tsv"))
+        and os.path.isfile(os.path.join(out_kw, "repro_manifest.json"))
+        and "metadata_coverage" in kw_res
+        and "run_state" in kw_res
+    )
+    md_p = os.path.join(out_kw, "review.md")
+    with open(md_p, "a", encoding="utf-8") as fh:
+        fh.write("x")
+    seal_broken = contract_utils.verify_seal(rp.Path(out_kw) / "result.json")
+    rec("sha256_seal_and_attach_meta", has_meta and seal_ok["status"] == "SEAL_INTACT" and seal_broken["status"] == "E_SEAL_BROKEN")
+
+    # 11. Empty / missing / corrupt / non-dict JSON -> exit 0 with honest result.json
+    res_ok = True
+    for label, content in (("empty", ""), ("corrupt", "{bad json"), ("nondict", "[1, 2, 3]")):
+        d = os.path.join(tmp, "bad_" + label)
+        os.makedirs(d, exist_ok=True)
+        cp = os.path.join(d, "case.json")
+        with open(cp, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        proc = subprocess.run(
+            [sys.executable, "-B", "-I", RUNNER, "scan", "--input", cp, "--work", os.path.join(d, "w"), "--output", os.path.join(d, "o")],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        rp_out = os.path.join(d, "o", "result.json")
+        if proc.returncode != 0 or not os.path.isfile(rp_out) or load(rp_out).get("status") != "blocked":
+            res_ok = False
+    miss_d = os.path.join(tmp, "bad_missing")
+    os.makedirs(miss_d, exist_ok=True)
+    proc_m = subprocess.run(
+        [sys.executable, "-B", "-I", RUNNER, "scan", "--input", os.path.join(miss_d, "nope.json"),
+         "--work", os.path.join(miss_d, "w"), "--output", os.path.join(miss_d, "o")],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    if proc_m.returncode != 0 or not os.path.isfile(os.path.join(miss_d, "o", "result.json")):
+        res_ok = False
+    rec("bad_inputs_exit0_honest_result", res_ok)
+
+    return checks
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--case", default=DEF_CASE)
@@ -400,6 +634,9 @@ def main(argv=None):
                      "integrity_pass": res.get("validation", {})
                                           .get("deliverable_integrity_pass")})
 
+    hardening = run_hardening_suite(tmp)
+    h_passed = sum(1 for h in hardening if h["passed"])
+
     applicable = [r for r in rows if r.get("applicable")]
     caught = [r for r in applicable if r.get("caught")]
     clean_rows = [r for r in applicable if r.get("caught") and not r.get("collateral")]
@@ -421,8 +658,11 @@ def main(argv=None):
         "mutations_applicable": len(applicable),
         "mutations_caught": len(caught),
         "mutations_caught_without_collateral": len(clean_rows),
+        "hardening_total": len(hardening),
+        "hardening_passed": h_passed,
+        "hardening_rows": hardening,
         "rows": rows,
-        "passed": (len(blocking_fp) == 0 and len(caught) == len(applicable)),
+        "passed": (len(blocking_fp) == 0 and len(caught) == len(applicable) and h_passed == len(hardening)),
     }
     dump(os.path.join(tmp, "selftest-report.json"), report)
 
@@ -506,6 +746,14 @@ def main(argv=None):
            "listed here rather than quietly omitted, because a check nobody has proven",
            "bites has not been shown to work.",
            ""]
+    md += ["",
+           "## 4. Hardening regression suite (v1.1)",
+           "",
+           "| test | passed |",
+           "|-|-|"]
+    for h in hardening:
+        md.append("| `%s` | %s |" % (h["test"], "yes" if h["passed"] else "**NO**"))
+    md += ["", "- hardening passed: **%d / %d**" % (h_passed, len(hardening)), ""]
     text = "\n".join(md)
     if args.report:
         os.makedirs(os.path.dirname(os.path.abspath(args.report)), exist_ok=True)
@@ -513,7 +761,7 @@ def main(argv=None):
             fh.write(text)
     print(text)
     print("artifacts under %s" % tmp)
-    return 0
+    return 0 if report["passed"] else 1
 
 
 if __name__ == "__main__":
