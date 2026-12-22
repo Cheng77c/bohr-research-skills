@@ -1,0 +1,115 @@
+{
+  "version": "1.0.0",
+  "palette_okabe_ito": [
+    {"name": "blue", "hex": "#0072B2", "marker": "circle", "dash": "none", "hatch": "solid"},
+    {"name": "orange", "hex": "#E69F00", "marker": "triangle", "dash": "8,4", "hatch": "diag"},
+    {"name": "bluish_green", "hex": "#009E73", "marker": "square", "dash": "2,3", "hatch": "backdiag"},
+    {"name": "black", "hex": "#000000", "marker": "diamond", "dash": "10,3,2,3", "hatch": "vert"},
+    {"name": "yellow", "hex": "#F0E442", "marker": "triangle_down", "dash": "5,2,2,2", "hatch": "horiz"},
+    {"name": "vermilion", "hex": "#D55E00", "marker": "cross", "dash": "12,4", "hatch": "cross"},
+    {"name": "sky_blue", "hex": "#56B4E9", "marker": "circle", "dash": "4,4", "hatch": "dot"},
+    {"name": "purple", "hex": "#CC79A7", "marker": "square", "dash": "6,2,2,2", "hatch": "grid"}
+  ],
+  "diverging_palette": {
+    "negative": "#0072B2",
+    "neutral": "#F7F7F7",
+    "positive": "#D55E00"
+  },
+  "journal_presets": {
+    "standard_6x4": {
+      "label": "Standard 6x4 in (300 DPI)",
+      "width_mm": 152.4,
+      "height_mm": 101.6,
+      "dpi": 300,
+      "width_px": 1800,
+      "height_px": 1200,
+      "svg_width": 900,
+      "svg_height": 600,
+      "min_font_pt": 7.0
+    },
+    "single_column": {
+      "label": "Journal Single Column (89 mm, 300 DPI)",
+      "width_mm": 89.0,
+      "height_mm": 67.0,
+      "dpi": 300,
+      "width_px": 1051,
+      "height_px": 791,
+      "svg_width": 890,
+      "svg_height": 670,
+      "min_font_pt": 7.0
+    },
+    "one_half_column": {
+      "label": "Journal 1.5 Column (135 mm, 300 DPI)",
+      "width_mm": 135.0,
+      "height_mm": 96.0,
+      "dpi": 300,
+      "width_px": 1594,
+      "height_px": 1134,
+      "svg_width": 945,
+      "svg_height": 672,
+      "min_font_pt": 7.0
+    },
+    "double_column": {
+      "label": "Journal Double Column (180 mm, 300 DPI)",
+      "width_mm": 180.0,
+      "height_mm": 120.0,
+      "dpi": 300,
+      "width_px": 2126,
+      "height_px": 1417,
+      "svg_width": 1080,
+      "svg_height": 720,
+      "min_font_pt": 7.0
+    }
+  },
+  "chart_selection_rules": {
+    "scatter": {
+      "when": "两个连续数值变量，分析相关性、趋势或聚类关系（可选分组颜色+形状编码与 OLS 拟合线）",
+      "rejected": [
+        {"chart": "pie", "reason": "饼图无法表达双连续变量联合分布与相关性"},
+        {"chart": "bar", "reason": "柱状图只表达汇总值，会掩盖个体分布、离群点与非线性关系"}
+      ]
+    },
+    "bar": {
+      "when": "分类变量 × 连续汇总统计（均值±SD/SEM/95%CI）或分类计数比较；纵轴基线必须从 0 开始",
+      "rejected": [
+        {"chart": "pie", "reason": "角度比较精度低于长度比较，类别较多时难以区分差异"},
+        {"chart": "truncated_bar", "reason": "截断基线会夸大组间视觉差异，违反科研诚实编码原则"}
+      ]
+    },
+    "box": {
+      "when": "分组连续分布比较（存在偏态、离群点或需同时展示中位数/四分位距/极值）",
+      "rejected": [
+        {"chart": "bar_only", "reason": "仅画均值柱无法呈现偏态、双峰与离群值，容易掩盖分布差异"},
+        {"chart": "pie", "reason": "饼图仅适合少量互斥构成占比，不适合组间连续分布比较"}
+      ]
+    },
+    "histogram": {
+      "when": "单个连续变量的分布形态、偏态与多峰检验（Freedman-Diaconis / Sturges 自动分箱）",
+      "rejected": [
+        {"chart": "bar_raw_index", "reason": "按样本行号画柱会混杂顺序与分布，无法读出频数密度"},
+        {"chart": "pie", "reason": "连续变量不应强行切成无序扇区"}
+      ]
+    },
+    "line": {
+      "when": "时间序列或有序数值自变量的趋势变化（支持多系列线型+标记+色盲安全色三重冗余）",
+      "rejected": [
+        {"chart": "grouped_bar", "reason": "并列柱会割裂时间连续性并加重视觉负荷，折线更利于读取斜率与拐点"},
+        {"chart": "dual_axis_uncalibrated", "reason": "未说明量纲的双轴易诱导虚假交叉与相关性误读"}
+      ]
+    },
+    "corr_heatmap": {
+      "when": "≥3 个连续数值变量的成对相关性矩阵（Pearson r / Spearman ρ，固定 [-1, 1] 发散色标并标数值）",
+      "rejected": [
+        {"chart": "stacked_bar", "reason": "堆叠柱无法表达对称成对相关矩阵与正负方向"},
+        {"chart": "rainbow_colormap", "reason": "彩虹色阶非线性亮度变化，会制造伪边界且对灰度与色觉障碍读者不友好"}
+      ]
+    }
+  },
+  "caption_required_elements": [
+    "chart_type_or_purpose",
+    "sample_size_n",
+    "variables_or_units",
+    "error_or_stat_definition",
+    "source_or_filter_disclosure"
+  ]
+}
