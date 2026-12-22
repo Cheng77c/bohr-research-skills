@@ -1,36 +1,45 @@
-# 科研数据可视化 Skill（`research-data-viz`）提交说明
+# 科研数据可视化 — 纯方法论发表级制图 Skill 提交说明
 
 ## 好任务
 
-科研数据可视化不是“画出一张看起来漂亮的图”，而是一条从原始数据表/数据库到可投稿图件的可核验链路。实际科研场景与通用 Agent 绘图经常出现以下高危失误：
+科研数据可视化远不只是“生成一张看起来美观的图”，而是一条必须首尾闭环、可供他人复核的科研证据链：从盘点原始数据表与数据库（核查字段含义、中文列名、物理单位、缺失值、重复记录、异常值与数据集真实版本口径），到依据数据结构与分析目的选型并排除不合理图型，再到设计色觉障碍与灰度打印友好的冗余视觉编码、计算真实的统计量与误差线口径、生成可脱离正文独立读懂的图注，最后按期刊栏宽输出矢量图、300 DPI 高清预览位图以及可一键重跑的独立绘图脚本。
 
-1. **图型与数据结构不匹配**：用饼图比较无序多类别、用均值柱掩盖偏态和离群值、用并列柱割裂时间连续性。
-2. **视觉编码误导与可读性失效**：柱状图截断非零基线夸大差异、使用彩虹色阶制造伪边界、配色在灰度打印或色觉障碍视角下难以区分、图例遮挡数据点、按期刊栏宽缩放后字号过小。
-3. **口径与过程不可复核**：缺失值、重复记录与筛选条件被静默处理，误差线未定义（SD / SEM / 95% CI），图注缺少样本量与单位，换一台机器重跑无法得到一致结果。
+现实中，通用 Agent 或简陋绘图脚本在科研制图上反复出现六类高危失败：
+1. **图型与数据结构错配**：将无序分类比较画成饼图、用仅含均值柱状图掩盖偏态分布与离群点、或用双纵轴拼接不同量纲造成虚假交叉；
+2. **坐标轴与统计口径失真**：截断柱状图/直方图零基线、对数轴未明确标注刻度与零值处理、误差线不写清是 SD、SEM 还是 95% CI、缺省组样本量 `n=`；
+3. **可读性与无障碍缺陷**：配色在色盲视角或黑白打印下撞色、图例遮挡数据点、大画布小字号缩放到期刊单栏（89 mm）后不可读；
+4. **中文与导出不可用**：容器环境中文列名渲染为豆腐块（`□`）、只输出矢量或低分辨率草图而缺乏 300 DPI 可核验位图预览；
+5. **静默篡改数据与口径漂移**：暗中插补缺失值、静默剔除重复行或异常值、按文件名臆测数据集版本而非以原始输入为依据；
+6. **过程不可复跑**：图上数字与原始数据对不上账，交付后缺少可独立重跑的绘图脚本与核验记录。
 
-本题（`challenge-9562cc8d`）要求把 CSV/TSV/SQLite 等真实科研数据稳定转化为图件、可复跑绘图代码、完整图注与审计证据，覆盖“选型—编码—标注—可读性—导出—复算”全链路，具有明确的工程与科研价值。
+解决上述全链路痛点，使每一张交付图件都能逐元素回溯到原始数据并直接达到投稿/正式报告规范，具有高频、真实且可客观核验的科研价值。
 
 ## 好作品
 
-本 Skill 以**纯 Python 标准库为核心**（无强制第三方依赖），并在环境具备 `cairosvg` / `Pillow` 时自动提供 300 DPI 像素一致 PNG 导出与位图质检。整体结构如下：
+本作品采用**纯方法论、零自定义脚本（`py_files == 0`）**架构，仅包含 5 个精简 UTF-8 文本文件（`SKILL.md`、`references/viz-publication-rubric.md`、`references/minimal-example.md`、`README.md`、`SUBMISSION.md`）。
 
-- `SKILL.md`：精简命令优先入口，明确 `--spec` 接口、输出契约、缺陷码与 1 轮最小修复指引；禁止无效阅读源码以节省请求预算。
-- `scripts/run_pipeline.py`：统一 CLI 入口。启动第一步执行 Early-Flush 写入合法 `partial` 骨架 `result.json`；全流程异常兜底恒 **exit 0** 并输出结构化错误与修复建议。
-- `scripts/data_io.py`：支持 CSV/TSV/JSON/只读 SQLite 读取、 wide/long 表型判定、中文列名与括号单位提取、日期时间识别、缺失/重复/IQR 离群值统计与显式筛选账本，**不硬编码任何数据集名称，不静默丢弃异常记录**。
-- `scripts/chart_engine.py`：内置 6 类科研图（`scatter`、`bar`、`box`、`histogram`、`line`、`corr_heatmap`）的纯标准库 SVG 渲染器；采用 Okabe-Ito 色盲友好配色与形状/线型三重冗余编码；支持 4 档期刊导出栏宽 preset；自动生成不推荐图型理由、`caption.md` 图注与可独立复跑脚本 `repro_plot.py`。
-- `scripts/verify_viz.py`：独立于绘图内存对象重读源数据并复算统计量与分组样本数；直接解析 SVG XML 执行反缺陷门禁（错列 `E_WRONG_COLUMN`、截断柱轴 `E_TRUNCATED_BAR_AXIS`、图例遮挡 `E_LEGEND_OCCLUSION`、越界 `E_LEGEND_OUT_OF_BOUNDS`、灰度撞色 `E_GRAYSCALE_COLLISION`、文本 WCAG 对比度 `E_LOW_TEXT_CONTRAST`、物理字号下限 `E_FONT_TOO_SMALL`、图注完整性 `E_CAPTION_INCOMPLETE`、高基数与小样本警告）。
-- `scripts/contract_utils.py` / `scripts/attach_meta.py` / `scripts/quote_fill.py`：复用通用基础设施，覆盖 4 种 `output_contract` 形态解析、交付物字节 SHA-256 封印与漂移校验（`E_SEAL_BROKEN`）、`inventory.tsv` + `repro_manifest.json` + 六维元数据与 `task.md` 原句偏移锚定。
-- `references/chart_rules.json` 与 `references/example_usage.md`：选型规则、配色、栏宽规格与最小调用示例（明确标为示意）。
+### 核心设计思路
+- **刻意零自定义脚本，充分释放容器原生科学计算与制图生态**：相比自研纯标准库 SVG 引擎在多面板分面、统计标注、中文排版、SQLite 联表与 300 DPI PNG 渲染上的刚性局限，本 Skill 不捆绑任何固定 `.py` 包装器，而是以严谨的方法论与可复用代码配方，引导 Agent 在 `/app/work/` 中直接驱动容器自带的 `matplotlib`、`seaborn`、`pandas`、`numpy`、`scipy`、`sqlite3` 与 `Pillow`，针对真实数据结构产出高质量图件与独立可复跑的 `/app/output/repro_plot.py`。
+- **Step 0–4 预算感知与发表级全流程（适配 64 次请求 / 900 秒）**：
+  - **Step 0 全面盘点与 4 形态契约解析**：读取 `/input/case.json`、`task.md`、数据字典及全部 CSV/TSV/JSON/Excel 工作表，SQLite 数据库强制以只读 URI（`?mode=ro`）核查表结构与行数；完整清点中文列名、物理单位、缺失值、重复记录、离群点与原始数据版本口径（严禁静默插补或删除）；兼容 4 类 `output_contract` 形态并精确锁定 `case_id`。
+  - **Step 1 前 3 分钟诚实落盘（Early-Flush）**：先输出合法且类型匹配的 `/app/output/result.json`（`status: "partial"`）骨架，防止超时空盘。
+  - **Step 2 科学选型、统计计算与无障碍编码**：按 `references/viz-publication-rubric.md` 决策矩阵论证所选图型（含多面板/分面布局）并明确说明拒绝不适用图型的理由；强制柱状/直方图零基线与对数轴显式标注；采用 Okabe-Ito 色盲友好配色（附 BT.709 灰度亮度表）叠加形状/线型/填充纹三重冗余编码；用 `scipy.stats` 实算均值/SD/SEM/CI95、中位数/IQR、Pearson $r$/Spearman $\rho$/$R^2$ 与假设检验。
+  - **Step 3 独立复现脚本、中文字体检测与双格式导出**：写出无外部隐式依赖的 `/app/output/repro_plot.py`，自动探测容器内 CJK 字体（`Noto Sans CJK` / `WenQuanYi Zen Hei` / `SimHei` 等）并关闭负号乱码；按期刊栏宽（`89 mm` 单栏 / `135 mm` 1.5 栏 / `180 mm` 双栏、物理字号 `>= 7 pt`）同步导出矢量图（`figure.svg`/`.pdf`）与 **300 DPI `figure.png`**，并生成可独立读懂的发表级图注 `/app/output/caption.md`。
+  - **Step 4 程序化与视觉双重自查门禁**：独立重跑 `repro_plot.py` 验证确定性；将图注与 `result.json` 中每个统计值与原始数据逐项对账；利用 `Pillow` 与 XML 解析核验 PNG 分辨率（`>= 300 DPI`）、非空白画布、无图例遮挡/文字裁切、SVG 合法性与零豆腐块字符；核查 `case_id`、`output_contract`、诚实的 `cleaning_ledger`/`uncertainty` 及 `/app/output/` 目录洁净度。
 
-**适用边界**：不覆盖 3D 渲染、地理投影地图、分子结构式及复杂统计建模（如混合效应模型/生存分析）；若运行环境未安装 `cairosvg`，会自动诚实降级为 SVG-only 并在 `gaps` 记录，不伪造 PNG。
+### 适用边界
+- 适用于需要从原始科研数据表或只读 SQLite 数据库出发，交付发表级图件、图注、统计核对与可复跑代码的科研可视化任务；
+- 不负责实验方案设计、统计方法创新或美学后制修图；遇到数据缺失、样本量不足（`n < 3`）、单位歧义或容器缺少中文字体时，严格如实记录于 `uncertainty`，绝不伪造数据或隐瞒缺陷。
 
 ## 好效果
 
-当前版本已完成**本地离线验证**（未提交至平台评测，**尚未取得官方 3 个固定案例上基础 Agent vs Skill Agent 的线上实测对比分数**）：
+本提交严格区分**已本地核验项**与**尚未在平台验证项**，绝不虚构任何评测分数或平台对照增益：
 
-- **多数据集实测**：覆盖 3 类结构差异明显的本地数据集（含多变量回归/抗压强度型 CSV、分类+连续多特征 SQLite、含中文列名/缺失值/重复行/日期时间的混合 CSV+TSV），覆盖散点、柱状、箱线、直方、折线与相关热图导出与独立复算。
-- **反缺陷负例拦截**：实测错列、柱状图截断基线（`y_min > 0`）、图例中心遮挡（`inside_center`）、灰度撞色且取消形状冗余、字号过小、空/损坏 JSON 与 CSV 等负例，均能稳定返回 **exit 0**、落盘合法 `result.json` 并检出对应错误码。
-- **契约与封印核验**：通过 4 种 `output_contract` 形态测试（嵌套 `required_fields` / 扁平映射 / 纯列表 / 缺失回退）；交付物修改 1 字节可检出 `E_SEAL_BROKEN`。
-- **包合规性**：通过 `contest-kit/kit/check_package.py` 检查与严格 `yaml.safe_load` 校验（无二进制文件、无符号链接、无缓存目录、无个人路径与硬编码安装路径）。
-
-后续待补充项：取得官方测试案例与授权后的线上基础组/Skill 组同预算对照实验，以实测数据评估质量增益与效率增益。
+- **已本地核验**：
+  - 包结构与零脚本约束合规：根目录及子目录共 5 个 UTF-8 纯文本文件，`py_files == 0`，无二进制文件、无软链接、无个人绝对路径、无敏感凭证、无硬编码安装路径；
+  - `SKILL.md` YAML frontmatter 通过严格 `yaml.safe_load` 解析校验（包含非空 `name` 与 `description`），`SKILL.md` 与 `references/viz-publication-rubric.md` 篇幅精炼可控；
+  - `SUBMISSION.md` 完整包含「好任务」「好作品」「好效果」三节；
+  - 本地执行官方校验脚本 `check_package.py --compact` 返回 `PASS`（0 errors、0 warnings）。
+- **尚未在平台验证**：
+  - 尚未在评测平台的 3 个正式固定科研案例上完成端到端运行，也尚未取得加载本 Skill 与基础 Agent（白板）的平台正式对照评测数据；
+  - 实际图表正确性、发表级规范度、质量增益与跨案例稳定性以平台正式 Harness 测评记录为准。

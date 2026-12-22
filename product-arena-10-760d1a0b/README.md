@@ -1,51 +1,39 @@
-# Literature Knowledge Graph Skill (`Arm E`: Early-Flush + Strict Graph Structure Gate)
+# Literature Knowledge Graph Skill (`Arm A+E Hybrid`: Deep KG Methodology + Single Thin Anti-Trap Gate)
 
-A pure Python 3.9+ standard-library Skill for **Reading 15 · Knowledge Graphs from Research Literature (`阅读15｜文献知识图谱构建`)**.
+A pure Python 3.9+ standard-library Skill for **Reading 15 · Scientific Literature Knowledge Graph Construction (`阅读15｜文献知识图谱构建`)**.
 
-## Design Philosophy (Arm E)
-Semantic extraction, relation qualification, and cross-paper concept alignment require careful scientific reading by the Agent, whereas provenance isolation, JATS paragraph indexing, verbatim quote binding, graph query execution, output contract compliance, and anti-trap auditing must be deterministic and machine-verifiable.
+## Design Philosophy (`Arm A+E Hybrid`)
+This Skill pairs **Arm A's deep domain methodology** (`SKILL.md` + `references/kg-methodology.md`, freeing the Agent's full semantic reasoning for nuanced scientific entities, quantitative experimental conditions, author-claim vs. secondary-citation boundaries, comparative/contradiction edges, and analytical multi-hop queries) with **exactly one thin stdlib verification gate** (`scripts/kg_gate.py`, ≤ 280 lines) that deterministically enforces intake isolation, 4-shape `output_contract` compliance, all 5 official anti-trap checks against raw `/input` files, and SHA-256 artifact sealing.
 
-Arm E separates these responsibilities cleanly across **3 focused stdlib scripts**:
+## Package Layout (6 Text Files)
+- `SKILL.md` — End-to-end 6-step workflow (Steps 0–5), 4-shape contract rules, and anti-trap recovery table.
+- `references/kg-methodology.md` — 7-type entity/relation ontology, evidence-strength & attribution rubric, cross-paper alignment vs. non-merge decision matrix, JATS/XML formula guide, and multi-hop query patterns.
+- `references/minimal-example.md` — Clearly labeled synthetic 2-paper input/output example (`示意输出`).
+- `scripts/kg_gate.py` — Single pure-stdlib intake initializer (`--mode init`) and independent raw-corpus anti-trap verifier + SHA-256 sealer (`--mode verify`).
+- `README.md` — Usage, dependencies, exit codes, and self-check instructions.
+- `SUBMISSION.md` — Contest submission overview (`好任务`, `好作品`, `好效果`).
 
-| Script | Responsibility | Exit Codes |
-| :--- | :--- | :--- |
-| `scripts/kg_scan.py` | Scans `/input/case.json`, `corpus-manifest.json`, `material.json`, `primary-material.json`, `secondary-material.json`, `secondary-publisher.xml` (or generic multi-doc JSON/MD/TXT). Isolates Paper-1 root metadata from Paper-2, indexes exact `(source_id, paragraph_id)` JATS text + XML formula/sub-superscript snippets, parses all 4 `output_contract` shapes, writes `/app/work/corpus_index.json` + `/app/work/corpus_brief.md`, and flushes Early-Flush `/app/output/result.json`. | `0` OK, `3` input error |
-| `scripts/kg_build_query.py` | Consumes Agent's `/app/work/kg_draft.json`, normalizes stable IDs, resolves empty (`""`) or anchor quotes to exact verbatim JATS paragraph excerpts, constructs the adjacency graph, executes all declared queries (`>= 3`) returning subgraphs + supporting evidence + uncertain/unconfirmed items, and emits SHA-256 sealed `kg.json`, `queries.json`, `report.md`, and `result.json`. | `0` OK, `3` input error |
-| `scripts/kg_verify.py` | Independently re-reads raw `/input` files (never trusting `/app/work/corpus_index.json` or emitted metadata) and enforces verbatim grounding, Paper-1 metadata contamination checks, fake PDF page detection, same-paper multi-format false cross-paper detection, graph closure, `>= 3` executed queries, 4-shape `output_contract`, exact `case_id`, and SHA-256 seal (`E_SEAL_BROKEN`). | `0` PASS, `2` errors, `3` input error |
-
-## Dependencies & Environment
-- Python 3.9+ standard library only (`argparse`, `collections`, `hashlib`, `json`, `pathlib`, `re`, `sys`, `typing`, `unicodedata`, `xml.etree.ElementTree`).
-- Zero third-party packages, zero network calls, zero writes to `/input` or `$SKILL_DIR`.
+## Dependencies & Runtime Constraints
+- Python 3.9+ standard library only (`argparse`, `hashlib`, `json`, `pathlib`, `re`, `sys`, `typing`, `unicodedata`, `xml.etree.ElementTree`).
+- Zero third-party dependencies, zero network access, zero writes to `/input` or `$SKILL_DIR`.
 
 ## Usage
 ```bash
-# 1. Scan raw corpus & emit Early-Flush result.json + corpus_brief.md
-python3 -B "$SKILL_DIR/scripts/kg_scan.py" --input /input --work /app/work --out /app/output
+# Step 0: Deterministic inventory, Paper-1/Paper-2 isolation & Early-Flush result.json
+python3 -B "$SKILL_DIR/scripts/kg_gate.py" --mode init --input /input --output /app/output
 
-# 2. Agent reads /app/work/corpus_brief.md and writes /app/work/kg_draft.json
-#    (see references/minimal-example.md for the exact draft structure)
+# Steps 1-4: Agent reads both papers + secondary-publisher.xml deeply, builds KG + executes >=3 queries,
+#            and writes /app/output/result.json (plus companion kg.json / queries.json if requested)
 
-# 3. Build graph, execute >=3 queries, and seal deliverables
-python3 -B "$SKILL_DIR/scripts/kg_build_query.py" --work /app/work --out /app/output
-
-# 4. Run independent raw-corpus structure & anti-trap verification gate
-python3 -B "$SKILL_DIR/scripts/kg_verify.py" --input /input --out /app/output
+# Step 5: Independent raw-corpus anti-trap verification & SHA-256 artifact sealing
+python3 -B "$SKILL_DIR/scripts/kg_gate.py" --mode verify --input /input --output /app/output
 ```
 
-## Supported Query Types (`queries` in `kg_draft.json`)
-- `entity_neighborhood` — multi-hop BFS around seed entities/aliases/keywords with optional `relation_types` and `source_ids` filters.
-- `relation_filter` — edge filter by `relation_types`, `source_ids`, `keywords`, returning the induced subgraph.
-- `cross_paper_comparison` — traverses merged `cross_paper_alignments` across `>= 2` distinct `work_id`s while surfacing `non_merge_conflicts` as explicit boundaries.
-- `path_search` — shortest evidenced paths between seed pairs; records `unconfirmed_path` in `uncertain_or_unconfirmed` when no evidenced path exists.
-- `conflict_audit` — collects uncertain/unconfirmed/conflicting relations, `non_merge_conflicts`, and `unreported_and_uncertainties`.
+## Exit Codes (`scripts/kg_gate.py`)
+- `0` — `INIT_OK` (in `--mode init`) or `PASS` with `seal.status == "SEAL_INTACT"` (in `--mode verify`).
+- `2` — Critical verification or post-seal drift failure (`E_PAPER1_METADATA_CONTAMINATION`, `E_FAKE_PDF_PAGE`, `E_UNAVAILABLE_MODALITY_CLAIM`, `E_FALSE_CROSS_PAPER`, `E_CONTRADICTORY_ALIGNMENT`, `E_DANGLING_EDGE`, `E_INSUFFICIENT_QUERIES`, `E_QUOTE_FABRICATED`, `E_SINGLE_PAPER_ONLY`, `E_CASE_ID_MISMATCH`, `E_CONTRACT_FIELD_MISSING`, `E_SEAL_BROKEN`).
+- `3` — Missing or unreadable `/input` corpus (`E_INPUT_ERROR`).
 
-## Known Scope & Limitations
-- Designed for text/JSON/JATS-XML multi-paper corpora; does not run OCR or inspect figure pixels when images/supplements/raw data tables are absent.
-- `kg_build_query.py` preserves explicit unknown node references or unmatched quotes as warnings rather than silently inventing data so `kg_verify.py` catches structural or grounding errors deterministically.
-
-## Self-Check
-Re-run `kg_verify.py` on any output directory after edits:
-```bash
-python3 -B "$SKILL_DIR/scripts/kg_verify.py" --input /input --out /app/output
-```
-A clean deliverable returns exit code `0`, `"status": "PASS"`, `"error_count": 0`, and `"seal": {"status": "SEAL_INTACT"}`.
+## Scope, Limitations & Self-Check
+- Built for offline multi-paper JSON / JATS-XML / text research corpora; does not perform OCR or infer numeric readings from absent image pixels, supplementary attachments, or raw clinical/experimental tables.
+- Re-run `--mode verify` on any finished output directory to verify zero regressions and intact SHA-256 seals (pass `--reseal` only when intentionally updating an already-sealed deliverable).

@@ -1,47 +1,49 @@
-# 论文引用与事实核验 — Light Verify-Only Guard（Arm B）
+# 论文引用与事实核验 — 纯方法论专家 Skill 提交说明
 
 ## 好任务
 
-科研文献审查中的“引用与事实核验”需要稳定交付三件可复核的事实产物：引用是否真正支持文中论断（区分“引文存在”与“引文支持结论”）、事实与数据来源是否可靠、以及每条审查结论是否都能落回具体原文位置。
+在科研论文撰写、投稿前自查与同行评审阶段，“引用与事实核验”需要稳定回答三个最核心的问题：**引用是否真正支持结论、事实来源是否可靠、证据定位是否能落回原文**。真实科研材料往往不是规整的短摘录，而是包含完整论文正文（电子全文、多栏 PDF、XML/LaTeX 或扫描件）、参考文献全文或元数据清单、以及跨摘要/正文/表格/图注的多源数值记录。
 
-通用 Agent 直接执行审查时，常出现五类高成本失效模式：
-1. **输出契约漂移**：漏掉 `case_id` 或任务定义的 `output_contract` 字段，或超时后留下空输出。
-2. **引文与摘录漂移**：在报告中改写、拼凑甚至凭空编造原文摘录，他人按记录无法回查。
-3. **误报与强行判错**：受“必须挑错”倾向影响，对本来合理的表述强行给出缺陷判定，或混淆“事实错误”“证据不足”“规范问题”与“建议性意见”。
-4. **枚举与严重度混乱**：判定分类和严重度取值不规范，导致后续人工复核成本高。
-5. **产后篡改或不可追溯**：验证后再次改动输出导致报告与核验状态不一致。
+现有通用 Agent 在此类审查中常见四类顽疾：
+1. **只给泛泛总评，缺乏可复核定位**：不给出精确的页/段/图表位置与原文逐字摘录，换一个人无法按记录复查；
+2. **混淆“引用存在”与“引用支持结论”**：只要参考文献列表里有该条文献便放行，或未逐字比对源文便遗漏过度推断、范围扩大、极性反转与二次转引失真；
+3. **缺陷性质与严重度混为一谈，甚至硬凑误报**：把文字润色建议、缺失外部材料或轻微格式问题拔高为“严重事实错误”，或在原本无误的陈述上强行制造缺陷；
+4. **遇缺失或不可读材料时凭记忆补全**：面对未提供的参考文献全文、付费墙阻隔、仅含摘要或无文本层的扫描 PDF 时，不是诚实标注“无法判定/待复核”，而是臆测结论，导致审查结果无法进入真实科研流程。
 
-因此，本任务的核心价值在于建立**“全由 LLM 在完整原文上做深层语义判断 + 轻量确定性校验脚本守底线”**的可复核审查工作流，而非用僵硬规则替代科学判断，也不预设任何强制缺陷。
+本课题聚焦问题发现、原文定位、严重度分级与具体修改建议，不替代论文润色、综述撰写或建模分析，直接解决科研论文审查中“结论可回溯、判定与语义一致、换人复核一致”的核心痛点。
 
 ## 好作品
 
-本作品采用极简架构（共 5 个纯 UTF-8 文本文件，零外部依赖）：
-- `SKILL.md`：精简三步执行规程，明确覆盖六大审查维度（引用支持判定四分类、事实来源可靠性、页/段/图表级证据定位、数值与统计一致性、论证链完整性、学术规范），强调**不强行判错（`findings: []` 合法）**、区分“引文存在”与“引文支持”、对无法确认的条目诚实标记 `unable_to_determine` 并记录 `uncertainty`。
-- `scripts/verify_audit.py`：唯一一个紧凑纯 Python 3.9+ 标准库脚本（严格 `<= 300` 行），**只做核验与初始化，绝不生成发现项或强制缺陷**：
-  1. `--mode init --input /input --output /app/output`：解析 `/input/case.json`（兼容全部 4 种 `output_contract` 形态：嵌套 `required_fields`、扁平字段映射、纯字符串列表、缺省），提取精确 `case_id`，盘点 `/input` 下全部真实文件（字节数与 SHA-256），并立即落盘合法的 `status="partial"` 初始 `result.json` 骨架，避免超时空输出。
-  2. `--mode verify --input /input --output /app/output`：独立校验 Agent 产出的 `result.json` 及伴随 `.md`/`.json` 报告：
-     - `case_id` 精确匹配与 `output_contract` 必填字段完整性；
-     - 每条 finding 的 `quote`/`excerpt` 在其引用的 `/input` 真实源文件中逐字存在（经空白与 Unicode 标点归一化；支持 `.txt`/`.md`/`.json`/`.xml`/`.html` 等文本格式；对 `.pdf` 等二进制文件核验文件存在性并优雅告警 `W_BINARY_SOURCE_SKIPPED`，不误报失败）；
-     - 判定与分类枚举合法性（`supported|partially_supported|unsupported|unable_to_determine`、`factual_error|insufficient_evidence|normative_issue|suggestion` 及严重度）；
-     - 校验通过后为全部输出产物写入 SHA-256 封缄（`verified_artifact_sha256` 与伴随 `.verify_seal.json`），后续任何未授权篡改都会触发 `E_SEAL_BROKEN`（退出码 `2`）。
-  3. 明确退出码：`0` 通过、`2` 严重校验失败（触发 Agent 针对性修复一次）、`3` 输入缺失或非法。
-- `README.md` 与 `references/minimal-example.md`：完整说明接口、适用边界、异常处理，并提供明确标注为合成示例的端到端演示。
+本作品采用**纯方法论、零自定义脚本（`py_files == 0`）**架构，仅由 5 个高密度 UTF-8 纯文本文件组成（`SKILL.md`、`references/citation-audit-rubric.md`、`references/minimal-example.md`、`README.md`、`SUBMISSION.md`）。
 
-**适用边界**：本 Skill 仅聚焦证据绑定的引用与事实核验，不做论文润色、综述写作或统计重建模；标准库核验脚本不解析二进制 PDF 正文，PDF 原文由 Agent 直接读取核验，无法解析的扫描件按 `unable_to_determine` 诚实登记。
+### 核心设计思路
+- **刻意零脚本，适配真实异构科研材料**：预置固定解析脚本面对不同期刊双栏 PDF、扫描文本层、JATS XML、BibTeX 与多表附件时极易失配返工。本 Skill 不捆绑自定义 `.py` 包装器，而是提供严谨的领域判定规则与容器原生 Python 操作范式（`pypdf`/`pdfplumber`/`pymupdf`、`openpyxl`/`pandas` 及标准库），引导 Agent 在 `/app/work/` 中针对真实文件按需抽取并建立页/段索引缓存，同时保持 `/app/output/` 干净无临时文件。
+- **Step 0–4 预算感知审查流程（适配 64 次请求 / 900 秒）**：
+  - **Step 0 全量盘点与四形态契约适配**：遍历读取 `/input/` 下全部真实文件（不凭目录或文件名标签臆测），精确提取 `case_id`，完整适配 `output_contract` 四类常见形态（扁平字段映射、JSON Schema、必填字段列表、多文件产物包），并对扫描 PDF 执行低字符密度探测。
+  - **Step 1 前 3 分钟诚实落盘（Early-Flush）**：先向 `/app/output/result.json` 写出字段与类型对齐的合法 `status: "partial"` 骨架，后续随阶段更新，避免超时空盘。
+  - **Step 2 六大官方维度深度审查**：结合 `references/citation-audit-rubric.md` 系统覆盖摘要、方法、结果、讨论、图表、参考文献与声明全部章节：
+    1. **引用支持判定四分类**：严格区分 `supported` / `partially_supported` / `unsupported` / `unable_to_determine`，明辨“引用存在”与“引用支持结论”，识别过度推断、因果跳跃、极性反转与转引链失真；
+    2. **事实来源可靠性与版本/撤稿核查**：核验来源等级、出版状态、预印本与正式版（VOR）差异、更正/撤稿/关注声明及书目元数据一致性；离线无法联网查撤稿库时诚实记录边界而不臆断；
+    3. **页/段/图表精确原文定位**：为每条结论生成可回查定位串与逐字摘录（`claim_quote` / `source_quote`）；
+    4. **正文-图表-摘要数值与统计一致性**：编程交叉复算样本量 `n`、分组加总、百分比与分母、四舍五入容差与真实算术错误、`p` 值与显著性表述、置信区间跨零/跨一、SD/SE/IQR、单位及方法学/统计报告一致性；
+    5. **论证链完整性与过度推断识别**：排查结论跳跃、循环论证、选择性报告、缺失对照与未说明局限；
+    6. **学术规范核查**：覆盖署名一致性、重复发表线索、数据与代码可用性声明、伦理/知情同意及资助/利益冲突声明。
+  - **Step 3 结构化条目输出与反误报护栏**：逐条输出 `finding_id`、`facet`、`verdict`、`issue_type`、`severity`、`claim_location`、`claim_quote`、`source_location`、`source_quote`、`reasoning`、`revision_action`、`uncertainty` 及程序汇总计数、待复核清单与局限说明；严格遵循**不强行制造缺陷**（无误陈述保持 `supported` / `none`）、**四类问题性质分离**（`factual_error` / `insufficient_evidence` / `normative_issue` / `suggestion`）以及**缺失/受限材料诚实标 `unable_to_determine`**。
+  - **Step 4 内联程序化终态自查**：交付前在 `/app/work/` 执行单条精简 Python 自检，自动验证 `case_id` 精确一致、`output_contract` 完整覆写、全部 `claim_quote`/`source_quote` 经空白归一后真实逐字存在于原文缓存中、汇总统计与明细完全一致、无强行拔高严重度或虚构缺陷，且 `/app/output/` 无残留临时脚本。
+
+### 适用条件与边界
+- 适用于科研论文、预印本、技术报告及其配套参考文献与数据表的逐条引用与事实质量审查；
+- 明确不做全文润色、综述改写与探索性建模；遇全文缺失、付费墙阻隔或不可读扫描 PDF 时，严格在 `unverified_items` 与 `uncertainty` 中披露边界，不凭空补齐结论。
 
 ## 好效果
 
-本提交包**不包含任何伪造或提前跑出的正式评测分数**；正式 3 案例的基线 Agent 与加载 Skill 公平对照由测评平台统一执行并记录。
+本作品严格区分**已本地核验项**与**尚未在平台验证项**，绝不虚构任何测评分数或增益结论：
 
-离线验证结果（全部在提交前于本地实测通过）：
-- **离线单元测试**：运行 `test_verify_audit.py` 共 **9/9 项全部通过**，覆盖：
-  1. `--mode init` 骨架生成、`status="partial"` 落盘与真实文件 SHA-256 盘点；
-  2. 全部 4 种 `output_contract` 形态（嵌套列表/字典/子对象 `required_fields`、扁平映射、纯列表、缺省）的解析、缺字段拦截（`E_MISSING_FIELD`）及零缺陷通过（`findings: []`）；
-  3. 跨 `.md`/`.txt`/`.json`/`.html`/`.xml` 归一化逐字摘录校验、二进制 `.pdf` 优雅降级告警（`W_BINARY_SOURCE_SKIPPED`）、伴随 `report.md` 与二进制预览文件封缄及幂等复验（`seal_status="intact"`）；
-  4. 嵌套 `evidence` 对象与缺省 `source_file` 全量文本回查；
-  5. 伪造摘录（`E_QUOTE_NOT_FOUND`）、缺失源文件（`E_SOURCE_NOT_FOUND`）、路径穿越（`E_INVALID_SOURCE_PATH`）、缺失摘录（`E_MISSING_QUOTE`）、非法枚举（`E_INVALID_VERDICT`/`E_INVALID_CATEGORY`/`E_INVALID_SEVERITY`）及损坏伴随 JSON（`E_COMPANION_JSON_INVALID`）拦截（退出码 `2`）；
-  6. 错误 `case_id` 及伴随 JSON `case_id` 不一致拦截（退出码 `2`）；
-  7. 封缄后篡改 `result.json`、删除 `verified_artifact_sha256`、篡改伴随 `report.md` 均准确触发 `E_SEAL_BROKEN`（退出码 `2`），`--reseal` 正常重封；
-  8. 输入目录缺失、`case.json` 缺失/损坏/缺 `case_id` 准确返回退出码 `3`；
-  9. 工程约束校验：`scripts/verify_audit.py` 纯标准库零第三方依赖且行数 `<= 300`，`SKILL.md` 行数在 `60–85` 且 `yaml.safe_load` 严格通过，包内精确 5 文件且无 `__pycache__`。
-- **提交包合规检查**：`check_package.py --compact` 检查结果为 `PASS`（`0 errors`, `0 warnings`, `0 __pycache__`）。
+- **已本地验证**：
+  - 提交包结构与规范合规：共 5 个 UTF-8 纯文本文件，`py_files == 0`（无任何 `.py` 或可执行脚本），无软链接、无二进制文件、无个人绝对路径、无敏感凭证、无硬编码安装路径；
+  - `SKILL.md` YAML frontmatter 通过标准 `yaml.safe_load` 解析校验，包含非空 `name` 与 `description`，并完成 `SKILL.md` 与 `references/citation-audit-rubric.md` 的结构与篇幅约束检查；
+  - `SUBMISSION.md` 完整包含「好任务」「好作品」「好效果」三节，`references/minimal-example.md` 明确标注为 100% 合成示例且覆盖干净支持、过度推断不支持与缺失来源待复核三类典型场景；
+  - 本地运行竞赛检验脚本 `check_package.py --compact` 通过（0 errors、0 warnings）。
+- **尚未在平台验证**：
+  - 尚未在评测平台的 3 个固定隐藏科研案例上运行端到端测评，也尚未获得加载本 Skill 与基础 Agent（白板）之间的平台实测对比数据；
+  - 实际审查正确性、定位精度、误报控制、使用增益与跨模态运行稳定性均以平台正式测评结果为准。
