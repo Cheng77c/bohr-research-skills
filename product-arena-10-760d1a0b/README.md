@@ -1,39 +1,60 @@
-# Literature Knowledge Graph Skill (`Arm A+E Hybrid`: Deep KG Methodology + Single Thin Anti-Trap Gate)
+# Literature Knowledge Graph Construction Skill (Three-Stage Hybrid + Multi-Format Bundle)
 
-A pure Python 3.9+ standard-library Skill for **Reading 15 · Scientific Literature Knowledge Graph Construction (`阅读15｜文献知识图谱构建`)**.
+A clean, pure-Python-stdlib Agent Skill for building auditable, verbatim-grounded multi-paper scientific literature knowledge graphs with strict anti-trap verification, deterministic multi-hop graph querying, multi-format artifact export, and acyclic SHA-256 sealing.
 
-## Design Philosophy (`Arm A+E Hybrid`)
-This Skill pairs **Arm A's deep domain methodology** (`SKILL.md` + `references/kg-methodology.md`, freeing the Agent's full semantic reasoning for nuanced scientific entities, quantitative experimental conditions, author-claim vs. secondary-citation boundaries, comparative/contradiction edges, and analytical multi-hop queries) with **exactly one thin stdlib verification gate** (`scripts/kg_gate.py`, ≤ 280 lines) that deterministically enforces intake isolation, 4-shape `output_contract` compliance, all 5 official anti-trap checks against raw `/input` files, and SHA-256 artifact sealing.
+## Architecture Overview
 
-## Package Layout (6 Text Files)
-- `SKILL.md` — End-to-end 6-step workflow (Steps 0–5), 4-shape contract rules, and anti-trap recovery table.
-- `references/kg-methodology.md` — 7-type entity/relation ontology, evidence-strength & attribution rubric, cross-paper alignment vs. non-merge decision matrix, JATS/XML formula guide, and multi-hop query patterns.
-- `references/minimal-example.md` — Clearly labeled synthetic 2-paper input/output example (`示意输出`).
-- `scripts/kg_gate.py` — Single pure-stdlib intake initializer (`--mode init`) and independent raw-corpus anti-trap verifier + SHA-256 sealer (`--mode verify`).
-- `README.md` — Usage, dependencies, exit codes, and self-check instructions.
-- `SUBMISSION.md` — Contest submission overview (`好任务`, `好作品`, `好效果`).
+1. **Stage 1 (`prepare`)** — `scripts/kg_workflow.py prepare`:
+   - Loads `corpus-manifest.json`, `primary-material.json`, `secondary-material.json`, `material.json`, `secondary-publisher.xml`, and fallback JSON/MD/TXT/PDF inputs.
+   - Enforces strict Paper-1 vs Paper-2 metadata isolation and canonical `work_id` deduplication (so same-paper JSON + XML never count as cross-paper).
+   - Extracts JATS XML `<inline-formula>`, `<disp-formula>`, `<tex-math>`, `<sub>`, and `<sup>` expressions into `/app/work/jats_xml_formulas.json`.
+   - Parses all 4 `output_contract` shapes (`flat_map`, `json_schema`, `field_list`, `multi_file_bundle`) and detects evidence boundaries (`has_pdf_pages`, `has_image_pixels`, `has_supplementary_files`, `has_raw_data`).
+   - Emits compact `/app/work/reading/*.md` packs and `/app/work/alignment_candidates.json`.
+2. **Stage 2 (LLM Semantic Modeling)**:
+   - Agent reads `/input/task.md`, `/app/work/reading/*.md`, `/app/work/jats_xml_formulas.json`, and `/app/work/alignment_candidates.json`.
+   - Writes `/app/work/kg_draft.json` modeling 7 entity types, 7 directed relation types, attribution, evidence strength, quantitative conditions, cross-paper alignments, non-merge conflicts, unreported items, and optional custom queries.
+3. **Stage 3 (`finalize`)** — `scripts/kg_workflow.py finalize`:
+   - Runs safe verbatim phrase backfill (`quote_fill`) without fabricating quotes or guessing paragraphs.
+   - Executes `>= 5` deterministic multi-hop graph queries (`cross_paper_comparison`, `multi_hop_provenance`, `conflict_and_boundary_audit`, `quantitative_evidence_audit`, `gap_and_unreported_check`) plus any `custom_queries`.
+   - Runs an independent 8-check anti-trap auditor directly against raw `/input/`.
+   - On PASS, atomically exports 10 multi-format deliverables into `/app/output/` and writes `result.json` LAST with an acyclic SHA-256 seal (`verified_artifact_sha256` covering all sibling deliverables + `result.json#core`).
 
-## Dependencies & Runtime Constraints
-- Python 3.9+ standard library only (`argparse`, `hashlib`, `json`, `pathlib`, `re`, `sys`, `typing`, `unicodedata`, `xml.etree.ElementTree`).
-- Zero third-party dependencies, zero network access, zero writes to `/input` or `$SKILL_DIR`.
+## Package Structure
 
-## Usage
+| Path | Role |
+|---|---|
+| `SKILL.md` | Concise Agent execution instructions, ontology summary, and error-code recovery table |
+| `scripts/kg_io.py` | Corpus loader, metadata isolation, JATS XML formula extractor, 4-shape contract parser, reading pack builder |
+| `scripts/kg_audit_query.py` | `quote_fill`, deterministic multi-hop query engine, 8-check raw-input auditor, acyclic SHA-256 seal verifier |
+| `scripts/kg_workflow.py` | Unified CLI (`prepare`, `finalize`, `verify-seal`) and multi-format exporters (JSON, CSV, GraphML, Mermaid, MD, PNG) |
+| `references/kg-ontology-and-rubric.md` | Concise reference for entity/relation ontology, evidence strength ladder, alignment vs non-merge rules |
+| `references/minimal-example.md` | Clearly labeled 100% synthetic end-to-end input/command/output walkthrough |
+| `RUBRIC.md` | Transparent mapping of official rubric dimensions to delivered artifacts |
+| `SUBMISSION.md` | Submission summary (`好任务`, `好作品`, `好效果`) |
+
+## Dependencies & Runtime Requirements
+
+- **Required**: Python 3.9+ standard library only (`json`, `csv`, `re`, `hashlib`, `xml.etree.ElementTree`, `argparse`, `pathlib`, `unicodedata`). Always invoke with `python3 -B` to avoid `__pycache__`.
+- **Optional**: `matplotlib` (renders 300-DPI `/app/output/kg_preview.png`; gracefully skipped if absent); `pypdf` or `pdftotext` (used only when actual `.pdf` files are present in `/input/`).
+
+## Quick Usage
+
 ```bash
-# Step 0: Deterministic inventory, Paper-1/Paper-2 isolation & Early-Flush result.json
-python3 -B "$SKILL_DIR/scripts/kg_gate.py" --mode init --input /input --output /app/output
+python3 -B "$SKILL_DIR/scripts/kg_workflow.py" prepare \
+  --input /input --work /app/work --output /app/output
 
-# Steps 1-4: Agent reads both papers + secondary-publisher.xml deeply, builds KG + executes >=3 queries,
-#            and writes /app/output/result.json (plus companion kg.json / queries.json if requested)
+# (Agent authors /app/work/kg_draft.json)
 
-# Step 5: Independent raw-corpus anti-trap verification & SHA-256 artifact sealing
-python3 -B "$SKILL_DIR/scripts/kg_gate.py" --mode verify --input /input --output /app/output
+python3 -B "$SKILL_DIR/scripts/kg_workflow.py" finalize \
+  --input /input --work /app/work --output /app/output
+
+# Optional independent seal & re-audit check
+python3 -B "$SKILL_DIR/scripts/kg_workflow.py" verify-seal \
+  --input /input --output /app/output
 ```
 
-## Exit Codes (`scripts/kg_gate.py`)
-- `0` — `INIT_OK` (in `--mode init`) or `PASS` with `seal.status == "SEAL_INTACT"` (in `--mode verify`).
-- `2` — Critical verification or post-seal drift failure (`E_PAPER1_METADATA_CONTAMINATION`, `E_FAKE_PDF_PAGE`, `E_UNAVAILABLE_MODALITY_CLAIM`, `E_FALSE_CROSS_PAPER`, `E_CONTRADICTORY_ALIGNMENT`, `E_DANGLING_EDGE`, `E_INSUFFICIENT_QUERIES`, `E_QUOTE_FABRICATED`, `E_SINGLE_PAPER_ONLY`, `E_CASE_ID_MISMATCH`, `E_CONTRACT_FIELD_MISSING`, `E_SEAL_BROKEN`).
-- `3` — Missing or unreadable `/input` corpus (`E_INPUT_ERROR`).
+## Exit Codes
 
-## Scope, Limitations & Self-Check
-- Built for offline multi-paper JSON / JATS-XML / text research corpora; does not perform OCR or infer numeric readings from absent image pixels, supplementary attachments, or raw clinical/experimental tables.
-- Re-run `--mode verify` on any finished output directory to verify zero regressions and intact SHA-256 seals (pass `--reseal` only when intentionally updating an already-sealed deliverable).
+- `0`: PASS (`SEAL_INTACT` verified on `finalize` or `verify-seal`).
+- `2`: Audit FAIL or `SEAL_BROKEN` (detailed error codes and repair hints written to `/app/work/audit_report.json`).
+- `3`: `INPUT_ERROR` (missing/empty `/input` or invalid/missing `kg_draft.json`).

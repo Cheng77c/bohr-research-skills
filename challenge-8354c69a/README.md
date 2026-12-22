@@ -1,34 +1,72 @@
-# Experimental Result Interpretation & Anomaly Analysis Skill (Pure Methodology & Modality Audit)
+# Experimental Result Interpreter (`experimental-result-interpreter`)
 
-A zero-script (`py_files == 0`), modality-hardened Agent Skill that transforms heterogeneous experimental datasets into auditable, second-person-reproducible five-part conclusions (**结果趋势、异常点、可能原因、复核步骤、后续实验建议**) covering all six core experimental elements (**假设与变量、对照组、设备材料、时间成本、参数范围、风险异常**).
+A clean three-stage hybrid Skill for **实验结果解释与异常分析** (Experimental Result Interpretation & Anomaly Analysis). It separates deterministic multi-modality auditing (Stage 1), evidence-grounded scientific reasoning (Stage 2), and independent provenance/contract verification with multi-format artifact sealing (Stage 3).
 
-## Architecture: Zero Custom Scripts + Container-Native Modality Recipes
+## Package Structure
 
-Rather than bundling brittle `.py` parsers that break on merged Excel headers, MATLAB v7.3 HDF5 structs, non-standard trace preambles, or multi-column PDF tables, this package keeps **`py_files == 0`** and pairs crisp scientific methodology with copy-run container-native Python idioms:
+```text
+.
+├── SKILL.md                           # Concise agent workflow instructions (3-stage hybrid)
+├── README.md                          # Usage, architecture, modalities, exit codes, limits
+├── SUBMISSION.md                      # Contest submission summary (好任务 / 好作品 / 好效果)
+├── RUBRIC.md                          # Mapping of official 5 scoring dimensions to artifacts
+├── references/
+│   ├── diagnostic-rubric.md           # 6-part trend tuple, dual-criterion matrix, Tier-1/2/3, 7-code taxonomy
+│   └── minimal-example.md             # 100% synthetic end-to-end input/draft/output illustration
+└── scripts/
+    ├── exp_common.py                  # Atomic I/O, SHA-256, 4-shape contract decoder, safe source normalization
+    ├── exp_prepare.py                 # Stage 1: multi-modality audit, anomaly screening, early-flush result.json
+    └── exp_finalize.py                # Stage 3: verification gate, MD/TSV/PNG export, SHA-256 seal & --verify-seal
+```
 
-1. **Disciplined Step 0–5 Workflow (`SKILL.md`)**: Recursive `/input/` inventory, 4-shape `output_contract` parsing, <=3-minute Early-Flush honest `result.json` skeleton, exhaustive raw-data ingestion, sharp 5-part / 6-element synthesis, and a mandatory programmatic Step 5 self-audit gate verifying `case_id`, contract compliance, file/sheet/trace provenance, zero fabrication, and clean `/app/output/`.
-2. **Modality Execution Recipes (`references/modality-recipes.md`)**: Concise container-native Python idioms for all 4 scientific input modalities: (a) 100% raw instrument trace corpora + MATLAB `.mat` (`scipy.io.loadmat` + `h5py` v7.3 fallback) / `.m` + metadata outer join; (b) multi-sheet Excel dual-mode (`data_only=True/False`) + full-page PDF text/table cross-verification; (c) multi-split / multi-estimator computational experiments with paired per-split deltas & small-$k$ power bounds; and (d) optional 300-DPI `matplotlib` diagnostic overview figures.
-3. **Diagnostic Audit Rubric (`references/diagnostic-rubric.md`)**: Mandatory 6-field trend tuple, dual-criterion anomaly sensitivity (`IQR + MAD + control/replicate + saturation`) with full dimensional binding, Tier-1/2/3 causal ranking with supporting vs falsifying evidence and correlation-vs-causation guards, second-person executable verification rules, and standardized 7-code ambiguity taxonomy.
-4. **Synthetic Minimal Example (`references/minimal-example.md`)**: Clearly labeled 100% synthetic walkthrough illustrating all schema and provenance features without referencing any formal test case.
+## Quick Start
 
-## Package Contents (6 UTF-8 Text Files, `py_files == 0`)
+```bash
+# 1. Stage 1 — Deterministic Audit & Early Flush
+python3 -B "$SKILL_DIR/scripts/exp_prepare.py" --input /input --work /app/work --output /app/output
 
-| File | Role |
-| :--- | :--- |
-| `SKILL.md` | YAML frontmatter, epistemic guardrails, Step 0–5 runtime workflow, and Step 5 programmatic self-audit gate |
-| `references/modality-recipes.md` | Copy-run container-native Python idioms for raw traces + `.mat`/`.m`, multi-sheet Excel + full PDF, multi-split CV, and 300-DPI diagnostic previews |
-| `references/diagnostic-rubric.md` | Trend-tuple spec, dual-criterion anomaly matrix, Tier-1/2/3 causal rubric, executable verification filter, and ambiguity taxonomy |
-| `references/minimal-example.md` | Synthetic illustrative input, execution trace, and schema-clean `result.json` |
-| `README.md` | Package architecture, runtime contract, dependencies, limitations, and local sanity checks |
-| `SUBMISSION.md` | Contest summary covering 「好任务」「好作品」「好效果」 with strict honesty on local-vs-platform verification |
+# 2. Stage 2 — Read /input/task.md + /app/work/reading_brief.md + /app/work/data_audit.json
+#    and write /app/work/interpretation_draft.json (following /app/work/draft_template.json)
 
-## Runtime Inputs, Dependencies & Outputs
+# 3. Stage 3 — Independent Verification, Multi-Format Export & SHA-256 Seal
+python3 -B "$SKILL_DIR/scripts/exp_finalize.py" --input /input --work /app/work --output /app/output
 
-- **Inputs**: `/input/case.json`, `/input/task.md`, and raw experimental files under `/input/`.
-- **Dependencies**: Preinstalled container Python 3 scientific stack (`pandas`, `numpy`, `scipy`, `openpyxl`, `h5py`, `pypdf`/`pdfplumber`/`fitz`, `scikit-learn`, `matplotlib`). Zero external APIs or package installations required.
-- **Outputs**: `/app/output/result.json` (exact `case_id`, all `output_contract` fields, honest `status`, `sources`, `uncertainty`, `change_records`), any contract-required deliverables, and optional 300-DPI `/app/output/diagnostic_overview.png` preview when permitted. Scratch scripts stay strictly inside `/app/work/`.
+# 4. Optional Seal Verification
+python3 -B "$SKILL_DIR/scripts/exp_finalize.py" --verify-seal --output /app/output
+```
 
-## Applicability, Limitations & Local Verification
+## Supported Input Modalities & Dependencies
 
-- **Limitations**: Never fabricates wet measurements, unrecorded physical causes, or synthetic replicates; preserves unit, method, and threshold ambiguities verbatim in `uncertainty` and `confirmations`. Under missing inputs or budget limits, Early-Flush guarantees a valid, honest `status: "partial"` deliverable.
-- **Local Verification**: Confirm `py_files == 0`, strict `yaml.safe_load` PASS on `SKILL.md`, all 3 required sections in `SUBMISSION.md`, and `check_package.py --compact` PASS with 0 errors and 0 warnings.
+Requires Python 3.9+ (standard library only for core execution). Container-native libraries are detected dynamically with graceful fallbacks so missing optional libraries never crash execution:
+
+- **Raw Numeric Trace Corpora** (`.csv`/`.tsv`/`.txt`/`.dat`) + **MATLAB** (`.m` read verbatim; `.mat` via `scipy.io.loadmat` with `h5py` v7.3 fallback) + **Sample Workbook Outer-Join** (orphan/missing/duplicate detection).
+- **Multi-Sheet Excel Workbooks** (`.xlsx`/`.xlsm` via `openpyxl` dual-mode `data_only=True/False`; `.xls` via `pandas.ExcelFile` fallback): hidden sheets, merged cells, formulas, uncached formulas, Excel errors, and summary-vs-raw recomputation cross-checks.
+- **Full Research PDFs** (`.pdf` via `pdfplumber` → `fitz` → `pypdf` → `pdftotext` fallback): 100% page text + table extraction and low-text/scanned page flagging.
+- **Computational / Tabular Experiments** (`.csv`/`.tsv`/`.json`/`.py`/`.R`): column & group profiling, missingness, duplicate rows, and recorded Python/NumPy/SciPy/Pandas/scikit-learn versions.
+- **Diagnostic Plotting** (`matplotlib`, headless `Agg`, 300 DPI): auto-generates `diagnostic_overview.png` when numeric distributions exist; skipped cleanly if unavailable.
+
+## Output Deliverables (`/app/output/`)
+
+| File | Description |
+|---|---|
+| `result.json` | Sealed canonical JSON (written LAST) with exact `case_id`, all 4-shape `output_contract` fields, 5-part analysis, 3 task blocks, 6 elements, `sources`, `uncertainty`, `change_records`, and acyclic `verification.verified_artifact_sha256` |
+| `interpretation_report.md` | Structured human-readable scientific report (实验方案 / 依据与风险 / 确认项 + 5-part + 6-element matrix) |
+| `trends.tsv` | 6-part trend table (`file`, `scope`, `interval`, `baseline`, `delta_slope_fit`, `fit_metric`, `notes`) |
+| `anomalies.tsv` | Consensus vs borderline & integrity table with dimensional bindings (`batch`, `channel`, `dimension`, `provenance`) |
+| `causes.tsv` | Stratified `Tier-1`/`Tier-2`/`Tier-3` causes with supporting/eliminating evidence and causation risk |
+| `verification_checklist.tsv` | Second-person executable audit checklist (`target`, `action`, `decision_criterion`, `effort`, `resolves_cause`) |
+| `followup_plan.tsv` | Gap-linked follow-up experiments with `requires_confirmation=true` |
+| `audit_report.json` | Independent Stage-3 verification ledger (also written to `/app/work/audit_report.json` on FAIL) |
+| `diagnostic_overview.png` | 300-DPI ground-truth diagnostic figure (when numeric distributions exist and `matplotlib` is installed) |
+
+## Exit Codes
+
+- `0`: PASS (Stage 1 complete, Stage 3 verified & sealed, or `--verify-seal` `SEAL_INTACT`).
+- `2`: Verification gate failure (see `/app/work/audit_report.json` for exact error codes & repair hints) or `E_SEAL_BROKEN`.
+- `3`: Input error (missing/empty `/input/`, missing `data_audit.json`, or missing/malformed `interpretation_draft.json`).
+
+## Known Limitations
+
+- Image-only scanned PDFs without embedded text require external OCR; affected pages are flagged honestly as `low_text_or_scanned`.
+- Statistical screening (`Tukey IQR` + `MAD |Z|>=3.5`) provides transparent screening rather than domain-specific clinical/regulatory acceptance criteria; any protocol ambiguity is preserved verbatim in `uncertainty`.
+- Does not execute wet-lab confirmations; all follow-up proposals require human/expert sign-off (`requires_confirmation: true`).
